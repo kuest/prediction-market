@@ -24,8 +24,8 @@ jobs:
       - run: bunx --no-install knip
       - run: bunx --no-install --bun fumadocs-mdx docs.config.ts
       - run: bunx --no-install --bun next typegen
-      - run: bunx --no-install oxlint . --ignore-pattern 'tests/**'
-      - run: bunx --no-install oxlint --config .oxlintrc.tests.json tests
+      - run: bun lint --no-script --type-aware --type-check . "!tests/**"
+      - run: bun lint --no-script tests
       - run: bun fmt --check
 
   unit:
