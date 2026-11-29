@@ -5,3 +5,77 @@ linker = "hoisted"
 
 [test]
 preload = ["./tests/bun-test.setup.ts"]
+
+[lint]
+plugins = ["eslint-plugin-react-you-might-not-need-an-effect"]
+ignorePatterns = [".next/**", ".source/**", "build/**", "coverage/**", "node_modules/**", "out/**", "playwright-report/**", "test-results/**", "next-env.d.ts"]
+
+[lint.categories]
+correctness = "error"
+
+[lint.rules]
+"curly" = ["error", "all"]
+"func-style" = ["error", "declaration", { "allowArrowFunctions" = false }]
+"import/namespace" = "off"
+"no-console" = "off"
+"no-useless-escape" = "off"
+"prefer-arrow-callback" = ["error", { "allowNamedFunctions" = true }]
+"@next/next/google-font-display" = "warn"
+"@next/next/google-font-preconnect" = "warn"
+"@next/next/inline-script-id" = "error"
+"@next/next/next-script-for-ga" = "warn"
+"@next/next/no-assign-module-variable" = "error"
+"@next/next/no-async-client-component" = "warn"
+"@next/next/no-before-interactive-script-outside-document" = "warn"
+"@next/next/no-css-tags" = "warn"
+"@next/next/no-document-import-in-page" = "error"
+"@next/next/no-duplicate-head" = "error"
+"@next/next/no-head-element" = "warn"
+"@next/next/no-head-import-in-document" = "error"
+"@next/next/no-html-link-for-pages" = "error"
+"@next/next/no-img-element" = "warn"
+"@next/next/no-page-custom-font" = "warn"
+"@next/next/no-script-component-in-head" = "error"
+"@next/next/no-styled-jsx-in-document" = "warn"
+"@next/next/no-sync-scripts" = "error"
+"@next/next/no-title-in-document-head" = "warn"
+"@next/next/no-typos" = "warn"
+"@next/next/no-unwanted-polyfillio" = "warn"
+"react-hooks/exhaustive-deps" = "warn"
+"react/react-in-jsx-scope" = "off"
+"react/no-array-index-key" = "off"
+"react/no-danger" = "off"
+"react/only-export-components" = "off"
+"unicorn/no-array-sort" = "off"
+"unicorn/no-invalid-fetch-options" = "off"
+"unicorn/no-useless-fallback-in-spread" = "off"
+"unicorn/prefer-string-starts-ends-with" = "off"
+"react-you-might-not-need-an-effect/no-adjust-state-on-prop-change" = "warn"
+"react-you-might-not-need-an-effect/no-chain-state-updates" = "warn"
+"react-you-might-not-need-an-effect/no-derived-state" = "warn"
+"react-you-might-not-need-an-effect/no-event-handler" = "warn"
+"react-you-might-not-need-an-effect/no-external-store-subscription" = "warn"
+"react-you-might-not-need-an-effect/no-initialize-state" = "warn"
+"react-you-might-not-need-an-effect/no-pass-data-to-parent" = "warn"
+"react-you-might-not-need-an-effect/no-pass-live-state-to-parent" = "warn"
+"react-you-might-not-need-an-effect/no-reset-all-state-on-prop-change" = "warn"
+
+[[lint.overrides]]
+files = ["tests/**/*.{ts,tsx}"]
+rules = { "unicorn/no-thenable" = "off" }
+
+[fmt]
+printWidth = 120
+tabWidth = 2
+semi = false
+singleQuote = true
+trailingComma = "all"
+sortPackageJson = true
+ignorePatterns = ["bun.lock"]
+
+[fmt.sortImports]
+groups = ["type-import", ["value-builtin", "value-external"], "type-internal", "value-internal", ["type-parent", "type-sibling", "type-index"], ["value-parent", "value-sibling", "value-index"], "unknown"]
+
+[fmt.sortTailwindcss]
+stylesheet = "./src/app/globals.css"
+functions = ["clsx", "cn", "cva", "twMerge"]
