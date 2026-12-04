@@ -5,7 +5,16 @@ import type { ReactNode } from 'react'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { BellRingIcon } from 'lucide-react'
 import { useExtracted } from 'next-intl'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useSignMessage } from 'wagmi'
 
 import type { CommunityFollowStats, CommunityFollowStatus } from '@/lib/community-follows'
@@ -17,7 +26,12 @@ import { usePwaInstall } from '@/hooks/usePwaInstall'
 import { useSignaturePromptRunner } from '@/hooks/useSignaturePromptRunner'
 import { useTradeAlerts } from '@/hooks/useTradeAlerts'
 import { useRouter } from '@/i18n/navigation'
-import { clearCommunityAuth, ensureCommunityToken, loadCommunityAuth } from '@/lib/community-auth'
+import {
+  clearCommunityAuth,
+  ensureCommunityToken,
+  getCommunityAuthToken,
+  subscribeToCommunityAuth,
+} from '@/lib/community-auth'
 import {
   COMMUNITY_FOLLOW_STATUS_BATCH_LIMIT,
   CommunityFollowRequestError,
@@ -30,6 +44,10 @@ import { useUser } from '@/stores/useUser'
 
 const WALLET_PATTERN = /^0x[0-9a-f]{40}$/i
 const TRADE_ALERT_PROMPT_TOAST_ID = 'community-follow-push-prompt'
+
+function getServerCommunityTokenSnapshot() {
+  return null
+}
 
 interface CommunityFollowContextValue {
   getStatus: (wallet: string, fallback?: CommunityFollowStatus | null) => CommunityFollowStatus
@@ -67,15 +85,21 @@ export function CommunityFollowsProvider({ children }: { children: ReactNode }) 
   const [registeredWallets, setRegisteredWallets] = useState<string[]>([])
   const [pendingWallets, setPendingWallets] = useState<ReadonlySet<string>>(new Set())
   const [overrides, setOverrides] = useState<ReadonlyMap<string, CommunityFollowStatus>>(new Map())
-  const [authRevision, setAuthRevision] = useState(0)
   const viewerAddress = normalizeWallet(user?.address)
   const viewerDepositWallet = normalizeWallet(user?.deposit_wallet_address)
   const viewerWallets = useMemo(
     () => new Set([viewerAddress, viewerDepositWallet].filter((wallet): wallet is string => Boolean(wallet))),
     [viewerAddress, viewerDepositWallet],
   )
-  const communityToken = viewerAddress ? (loadCommunityAuth(viewerAddress)?.token ?? null) : null
-  void authRevision
+  const getCommunityTokenSnapshot = useCallback(
+    () => getCommunityAuthToken(viewerAddress ?? undefined),
+    [viewerAddress],
+  )
+  const communityToken = useSyncExternalStore(
+    subscribeToCommunityAuth,
+    getCommunityTokenSnapshot,
+    getServerCommunityTokenSnapshot,
+  )
 
   useEffect(() => {
     pendingRef.current.clear()
@@ -86,6 +110,13 @@ export function CommunityFollowsProvider({ children }: { children: ReactNode }) 
     })
     void queryClient.invalidateQueries({ queryKey: communityFollowQueryKeys.all })
   }, [queryClient, viewerAddress, viewerDepositWallet])
+
+  useEffect(
+    function refreshFollowStatusesAfterAuthChange() {
+      void queryClient.invalidateQueries({ queryKey: communityFollowQueryKeys.statusRoot(communityUrl) })
+    },
+    [communityToken, communityUrl, queryClient],
+  )
 
   const sortedWallets = useMemo(() => [...registeredWallets].sort(), [registeredWallets])
   const walletChunks = useMemo(() => {
@@ -262,7 +293,6 @@ export function CommunityFollowsProvider({ children }: { children: ReactNode }) 
         void queryClient.invalidateQueries({
           queryKey: communityFollowQueryKeys.following(communityUrl, viewerAddress),
         })
-        setAuthRevision((current) => current + 1)
         if (following && result.isFollowing) {
           void offerTradeAlerts()
         }

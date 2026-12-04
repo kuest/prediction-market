@@ -122,7 +122,7 @@ export default function AdminOnboardingSupportWidget({
         setIsOpen(true)
       }
     },
-    [isComplete],
+    [isComplete, setIsOpen],
   )
 
   useEffect(

@@ -2480,7 +2480,7 @@ export const EventRepository = {
     'use cache'
     cacheTag(cacheTags.events('guest'))
     cacheTag(cacheTags.eventsList)
-    void cacheVersion
+    cacheTag(`sports-feed-events-v${cacheVersion}`)
 
     return await runQuery(async () => {
       const { baseWhere, empty, sportsSlugResolver } = await buildEventListQueryContext({

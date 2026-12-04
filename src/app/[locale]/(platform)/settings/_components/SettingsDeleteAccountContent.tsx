@@ -232,7 +232,9 @@ export default function SettingsDeleteAccountContent({ user }: { user: User }) {
         shouldResumeDeleteAfterWalletConnection && isDialogOpen && isDeleteConfirmed && !isPending
           ? linkedWalletAddress
           : null
-      void (resumedWalletAddress && runDeleteAccount(resumedWalletAddress))
+      if (resumedWalletAddress) {
+        runDeleteAccount(resumedWalletAddress)
+      }
     },
     [
       isDeleteConfirmed,
