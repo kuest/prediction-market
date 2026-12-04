@@ -74,8 +74,10 @@ export function CommunityFollowsProvider({ children }: { children: ReactNode }) 
     () => new Set([viewerAddress, viewerDepositWallet].filter((wallet): wallet is string => Boolean(wallet))),
     [viewerAddress, viewerDepositWallet],
   )
-  const communityToken = viewerAddress ? (loadCommunityAuth(viewerAddress)?.token ?? null) : null
-  void authRevision
+  const communityToken = useMemo(
+    () => (viewerAddress ? (loadCommunityAuth(viewerAddress)?.token ?? null) : null),
+    [authRevision, viewerAddress],
+  )
 
   useEffect(() => {
     pendingRef.current.clear()
