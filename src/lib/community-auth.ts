@@ -5,6 +5,19 @@ const STORAGE_KEY = 'community_auth'
 const STORAGE_VERSION = 3
 export const COMMUNITY_AUTH_CHANGED_EVENT = 'community-auth-changed'
 
+export function subscribeToCommunityAuth(onChange: () => void) {
+  if (typeof window === 'undefined') {
+    return () => {}
+  }
+
+  window.addEventListener(COMMUNITY_AUTH_CHANGED_EVENT, onChange)
+  window.addEventListener('storage', onChange)
+  return () => {
+    window.removeEventListener(COMMUNITY_AUTH_CHANGED_EVENT, onChange)
+    window.removeEventListener('storage', onChange)
+  }
+}
+
 interface StoredCommunityAuth {
   version?: number
   token: string
@@ -88,6 +101,10 @@ export function loadCommunityAuth(address?: string) {
   } catch {
     return null
   }
+}
+
+export function getCommunityAuthToken(address?: string) {
+  return loadCommunityAuth(address)?.token ?? null
 }
 
 function storeCommunityAuth(auth: StoredCommunityAuth) {
