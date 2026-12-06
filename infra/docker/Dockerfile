@@ -27,6 +27,7 @@ COPY --from=build --chown=bun:bun /app/package.json ./package.json
 
 COPY --from=build --chown=bun:bun /app/public ./public
 COPY --from=build --chown=bun:bun /app/.next/standalone ./
+COPY --from=build --chown=bun:bun /app/node_modules/@sentry ./node_modules/@sentry
 COPY --from=build --chown=bun:bun /app/.next/static ./.next/static
 COPY --from=build --chown=bun:bun /app/package.json ./package.json
 COPY --from=build --chown=bun:bun /app/scripts ./scripts
