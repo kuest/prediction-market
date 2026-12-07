@@ -3,7 +3,7 @@
 import type { Route } from 'next'
 import type { ReactNode } from 'react'
 
-import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import type { SportsMenuEntry } from '@/lib/sports-menu-types'
 import type { SportsVertical } from '@/lib/sports-vertical'
@@ -252,16 +252,6 @@ function useCenterPaneWheelRouting(useIndependentColumns: boolean) {
   )
 }
 
-function SportsPathnameSync({ onPathname }: { onPathname: (pathname: string) => void }) {
-  const pathname = usePathname()
-
-  useLayoutEffect(() => {
-    onPathname(pathname)
-  }, [onPathname, pathname])
-
-  return null
-}
-
 export default function SportsLayoutShell({
   children,
   vertical = 'sports',
@@ -271,9 +261,9 @@ export default function SportsLayoutShell({
   h1TitleBySlug,
   sectionsBySlug,
 }: SportsLayoutShellProps) {
+  const pathname = usePathname()
   const router = useRouter()
   const verticalConfig = getSportsVerticalConfig(vertical)
-  const [pathname, setPathname] = useState<string>(verticalConfig.basePath)
   const context = useSportsPathContext({
     vertical,
     pathname,
@@ -307,9 +297,6 @@ export default function SportsLayoutShell({
         useIndependentColumns && 'min-[1200px]:h-[calc(100dvh-7.25rem)] min-[1200px]:overflow-hidden',
       )}
     >
-      <Suspense fallback={null}>
-        <SportsPathnameSync onPathname={setPathname} />
-      </Suspense>
       <div
         className={cn(
           `relative w-full min-[1200px]:grid min-[1200px]:grid-cols-[190px_minmax(0,1fr)] min-[1200px]:[align-content:start] min-[1200px]:[align-items:start] min-[1200px]:gap-4`,
