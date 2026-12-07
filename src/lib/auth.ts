@@ -134,6 +134,9 @@ export const auth = betterAuth({
   appName: DEFAULT_THEME_SITE_NAME,
   secret: resolveBetterAuthSecret(),
   baseURL: SITE_URL,
+  // Better Auth's generic profile endpoint can change the name mapped to a wallet address.
+  // Profile changes go through the application's validated actions instead.
+  disabledPaths: ['/update-user'],
   advanced: {
     database: {
       generateId: false,
@@ -275,33 +278,43 @@ export const auth = betterAuth({
     additionalFields: {
       address: {
         type: 'string',
+        input: false,
       },
       username: {
         type: 'string',
+        input: false,
       },
       settings: {
         type: 'json',
+        input: false,
       },
       deposit_wallet_address: {
         type: 'string',
+        input: false,
       },
       deposit_wallet_signature: {
         type: 'string',
+        input: false,
       },
       deposit_wallet_status: {
         type: 'string',
+        input: false,
       },
       deposit_wallet_signed_at: {
         type: 'date',
+        input: false,
       },
       deposit_wallet_tx_hash: {
         type: 'string',
+        input: false,
       },
       affiliate_code: {
         type: 'string',
+        input: false,
       },
       referred_by_user_id: {
         type: 'string',
+        input: false,
       },
     },
     changeEmail: {

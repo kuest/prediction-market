@@ -1,5 +1,4 @@
-'use server'
-
+import 'server-only'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
