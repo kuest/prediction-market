@@ -9,7 +9,6 @@ import resolveSiteUrl from '@/lib/site-url'
 import { slugifySiteName } from '@/lib/slug'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
 
-// HTML parsers recognize markup in inline scripts even inside quoted JavaScript strings.
 function serializeInlineScriptValue(value: string | boolean | null) {
   return JSON.stringify(value).replace(/</g, '\\u003c')
 }

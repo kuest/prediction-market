@@ -134,8 +134,6 @@ export const auth = betterAuth({
   appName: DEFAULT_THEME_SITE_NAME,
   secret: resolveBetterAuthSecret(),
   baseURL: SITE_URL,
-  // Better Auth's generic profile endpoint can change the name mapped to a wallet address.
-  // Profile changes go through the application's validated actions instead.
   disabledPaths: ['/update-user'],
   advanced: {
     database: {
