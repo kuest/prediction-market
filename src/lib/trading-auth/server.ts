@@ -1,5 +1,4 @@
-'use server'
-
+import 'server-only'
 import { eq } from 'drizzle-orm'
 import { cookies } from 'next/headers'
 

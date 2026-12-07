@@ -9,6 +9,10 @@ import resolveSiteUrl from '@/lib/site-url'
 import { slugifySiteName } from '@/lib/slug'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
 
+function serializeInlineScriptValue(value: string | boolean | null) {
+  return JSON.stringify(value).replace(/</g, '\\u003c')
+}
+
 function escapeAttr(value: string) {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -169,9 +173,9 @@ export async function GET(request: NextRequest) {
       .widget-nav--right { right: 8px; }
     </style>
     <script>
-      window.__KUEST_SITE_URL = ${JSON.stringify(siteUrl)};
-      window.__KUEST_SITE_NAME = ${JSON.stringify(siteName)};
-      window.__KUEST_SITE_LOGO_URL = ${JSON.stringify(siteLogoUrl)};
+      window.__KUEST_SITE_URL = ${serializeInlineScriptValue(siteUrl)};
+      window.__KUEST_SITE_NAME = ${serializeInlineScriptValue(siteName)};
+      window.__KUEST_SITE_LOGO_URL = ${serializeInlineScriptValue(siteLogoUrl)};
     </script>
     <script
       type="module"
@@ -186,16 +190,16 @@ export async function GET(request: NextRequest) {
     </div>
     <script>
       (function setupCategoryRotation() {
-        const shouldRotate = ${JSON.stringify(shouldRotateCategory)};
-        const category = ${JSON.stringify(categorySlug)};
-        const mainCategory = ${JSON.stringify(mainCategorySlug)};
-        const locale = ${JSON.stringify(resolvedLocale)};
+        const shouldRotate = ${serializeInlineScriptValue(shouldRotateCategory)};
+        const category = ${serializeInlineScriptValue(categorySlug)};
+        const mainCategory = ${serializeInlineScriptValue(mainCategorySlug)};
+        const locale = ${serializeInlineScriptValue(resolvedLocale)};
         if (!shouldRotate || !category) {
           return
         }
 
         const shell = document.getElementById('widget-shell');
-        let widget = document.querySelector(${JSON.stringify(elementName)});
+        let widget = document.querySelector(${serializeInlineScriptValue(elementName)});
         const prevButton = document.getElementById('widget-prev');
         const nextButton = document.getElementById('widget-next');
         if (!widget || !shell) {
@@ -215,7 +219,7 @@ export async function GET(request: NextRequest) {
         let currentIndex = -1;
 
         function mountWidget(marketSlug) {
-          const nextWidget = document.createElement(${JSON.stringify(elementName)});
+          const nextWidget = document.createElement(${serializeInlineScriptValue(elementName)});
           nextWidget.setAttribute('theme', initialTheme);
           if (initialTransparent) {
             nextWidget.setAttribute('transparent', '');
