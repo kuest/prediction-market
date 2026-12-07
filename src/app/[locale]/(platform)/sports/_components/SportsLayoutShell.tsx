@@ -273,7 +273,7 @@ export default function SportsLayoutShell({
 }: SportsLayoutShellProps) {
   const router = useRouter()
   const verticalConfig = getSportsVerticalConfig(vertical)
-  const [pathname, setPathname] = useState(verticalConfig.basePath)
+  const [pathname, setPathname] = useState<string>(verticalConfig.basePath)
   const context = useSportsPathContext({
     vertical,
     pathname,
