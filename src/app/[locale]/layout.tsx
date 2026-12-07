@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { NextIntlClientProvider } from 'next-intl'
 import { cacheLife, cacheTag } from 'next/cache'
 import { notFound } from 'next/navigation'
+import { Suspense } from 'react'
 
 import type { SupportedLocale } from '@/i18n/locales'
 import type { RuntimeThemeState } from '@/lib/theme-settings'
@@ -188,32 +189,36 @@ function LocaleBody({
   runtimeTheme,
   syncRootPreset,
 }: LocaleBodyProps & LocalePublicData & { syncRootPreset: boolean }) {
+  const app = (
+    <PublicRuntimeConfigProvider config={publicRuntimeConfig}>
+      <SiteIdentityProvider site={runtimeTheme.site}>
+        <NextIntlClientProvider locale={locale}>
+          <AppProviders>
+            {hasGlobalAnnouncement ? (
+              <GlobalAnnouncementBanner
+                locale={locale}
+                message={globalAnnouncement.message}
+                linkUrl={globalAnnouncement.linkUrl}
+                disabledOn={globalAnnouncement.disabledOn}
+              />
+            ) : null}
+            {IS_TEST_MODE && !globalAnnouncement.disableFaucetBanner && <TestModeBannerDeferred />}
+            <PwaInstallStateSync />
+            {children}
+            <CustomJavascriptCode locale={locale} codes={runtimeTheme.site.customJavascriptCodes} />
+          </AppProviders>
+        </NextIntlClientProvider>
+      </SiteIdentityProvider>
+    </PublicRuntimeConfigProvider>
+  )
+
   return (
     <body className="flex min-h-screen flex-col font-sans">
       <PublicRuntimeConfigScript config={publicRuntimeConfig} />
       <ThemeDocumentState runtimeTheme={runtimeTheme} syncRootPreset={syncRootPreset} />
       <SiteStructuredData site={runtimeTheme.site} />
       <PwaServiceWorker />
-      <PublicRuntimeConfigProvider config={publicRuntimeConfig}>
-        <SiteIdentityProvider site={runtimeTheme.site}>
-          <NextIntlClientProvider locale={locale}>
-            <AppProviders>
-              {hasGlobalAnnouncement ? (
-                <GlobalAnnouncementBanner
-                  locale={locale}
-                  message={globalAnnouncement.message}
-                  linkUrl={globalAnnouncement.linkUrl}
-                  disabledOn={globalAnnouncement.disabledOn}
-                />
-              ) : null}
-              {IS_TEST_MODE && !globalAnnouncement.disableFaucetBanner && <TestModeBannerDeferred />}
-              <PwaInstallStateSync />
-              {children}
-              <CustomJavascriptCode locale={locale} codes={runtimeTheme.site.customJavascriptCodes} />
-            </AppProviders>
-          </NextIntlClientProvider>
-        </SiteIdentityProvider>
-      </PublicRuntimeConfigProvider>
+      {syncRootPreset ? app : <Suspense fallback={null}>{app}</Suspense>}
     </body>
   )
 }
