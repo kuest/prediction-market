@@ -124,23 +124,20 @@ describe('event page first-load data', () => {
       mocks.chart.mockResolvedValue({ data: config, error: null })
       if (query === 'chart') {
         mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
-      }
-      else {
+      } else {
         mocks.series.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
       }
 
       const degraded = await loadEventPagePublicContentData(event.slug, 'en')
       expect(degraded?.event).toBe(event)
-      expect(degraded?.seriesDataIncomplete).toBe(true)
       expect(degraded?.liveChartConfig).toEqual(query === 'chart' ? null : config)
-      expect(degraded?.seriesEvents.some(entry => entry.slug === event.slug)).toBe(true)
-      expect(degraded?.seriesEvents.some(entry => entry.slug === next.slug)).toBe(query === 'chart')
-      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 5, expire: 60 })
+      expect(degraded?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
+      expect(degraded?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(query === 'chart')
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
 
       const result = await loadEventPagePublicContentData(event.slug, 'en')
-      expect(result?.seriesDataIncomplete).toBe(false)
       expect(result?.liveChartConfig).toEqual(config)
-      expect(result?.seriesEvents.some(entry => entry.slug === next.slug)).toBe(true)
+      expect(result?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(true)
       expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
     },
   )
