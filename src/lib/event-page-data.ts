@@ -7,7 +7,7 @@ import type { Event, EventLiveChartConfig, EventSeriesEntry } from '@/types'
 import { loadMarketContextSettings } from '@/lib/ai/market-context-config'
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { DEGRADED_EVENT_PAGE_CACHE_LIFE, PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import { selectInitialSeriesEvents } from '@/lib/event-series-navigation'
 import { resolveSportsEventGroupPayload } from '@/lib/sports-event-group'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
@@ -18,6 +18,7 @@ export interface EventPageContentData {
   marketContextEnabled: boolean
   seriesEvents: EventSeriesEntry[]
   liveChartConfig: EventLiveChartConfig | null
+  seriesDataIncomplete: boolean
 }
 
 export interface EventPageShellData {
@@ -55,26 +56,32 @@ export async function getEventRouteBySlug(eventSlug: string) {
 
 async function loadEventSeriesData(
   seriesSlug: string,
-): Promise<Pick<EventPageContentData, 'seriesEvents' | 'liveChartConfig'>> {
+): Promise<Pick<EventPageContentData, 'seriesEvents' | 'liveChartConfig' | 'seriesDataIncomplete'>> {
   if (!seriesSlug) {
-    return { seriesEvents: [], liveChartConfig: null }
+    return { seriesEvents: [], liveChartConfig: null, seriesDataIncomplete: false }
   }
 
-  const [seriesEventsResult, liveChartConfigResult] = await Promise.all([
+  const [seriesEventsResult, liveChartConfigResult] = await Promise.allSettled([
     EventRepository.getSeriesEventsBySeriesSlug(seriesSlug),
     EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug),
   ])
 
-  if (seriesEventsResult.error) {
-    throw new Error('Failed to load event series events.', { cause: seriesEventsResult.error })
+  const seriesError = seriesEventsResult.status === 'rejected' ? seriesEventsResult.reason : seriesEventsResult.value.error
+  const chartError = liveChartConfigResult.status === 'rejected' ? liveChartConfigResult.reason : liveChartConfigResult.value.error
+  const seriesFailed = seriesEventsResult.status === 'rejected' || Boolean(seriesError)
+  const chartFailed = liveChartConfigResult.status === 'rejected' || Boolean(chartError)
+
+  if (seriesFailed) {
+    console.warn('Failed to load event series events:', seriesSlug, seriesError)
   }
-  if (liveChartConfigResult.error) {
-    throw new Error('Failed to load event live chart config.', { cause: liveChartConfigResult.error })
+  if (chartFailed) {
+    console.warn('Failed to load event live chart config:', seriesSlug, chartError)
   }
 
   return {
-    seriesEvents: seriesEventsResult.data ?? [],
-    liveChartConfig: liveChartConfigResult.data ?? null,
+    seriesEvents: seriesEventsResult.status === 'fulfilled' && !seriesFailed ? seriesEventsResult.value.data ?? [] : [],
+    liveChartConfig: liveChartConfigResult.status === 'fulfilled' && !chartFailed ? liveChartConfigResult.value.data ?? null : null,
+    seriesDataIncomplete: seriesFailed || chartFailed,
   }
 }
 
@@ -114,6 +121,9 @@ export async function loadEventPagePublicContentData(
   const seriesSlug = event.series_slug?.trim() ?? ''
   const seriesData =
     initialSeriesData.seriesSlug === seriesSlug ? initialSeriesData : await loadEventSeriesData(seriesSlug)
+  if (seriesData.seriesDataIncomplete) {
+    cacheLife(DEGRADED_EVENT_PAGE_CACHE_LIFE)
+  }
   let { seriesEvents } = seriesData
   if (seriesSlug) {
     cacheTag(cacheTags.seriesEvents(seriesSlug))
@@ -139,6 +149,7 @@ export async function loadEventPagePublicContentData(
     marketContextEnabled,
     seriesEvents: selectInitialSeriesEvents(seriesEvents, event.slug),
     liveChartConfig: seriesData.liveChartConfig,
+    seriesDataIncomplete: seriesData.seriesDataIncomplete,
   }
 }
 

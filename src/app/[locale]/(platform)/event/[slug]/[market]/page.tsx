@@ -10,7 +10,7 @@ import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
 import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { DEGRADED_EVENT_PAGE_CACHE_LIFE, PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import { getEventRouteBySlug, loadEventPagePublicContentData } from '@/lib/event-page-data'
 import { resolveEventMarketPath } from '@/lib/events-routing'
 import {
@@ -71,6 +71,9 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
 
   if (!eventPageData) {
     notFound()
+  }
+  if (eventPageData.seriesDataIncomplete) {
+    cacheLife(DEGRADED_EVENT_PAGE_CACHE_LIFE)
   }
   const seriesSlug = eventPageData.event.series_slug?.trim() ?? ''
   if (seriesSlug) {
