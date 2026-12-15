@@ -61,8 +61,8 @@ describe('openapi proxy', () => {
     expect(response.headers.get('content-type')).toBe('application/json')
   })
 
-  it('rejects upstream redirects without forwarding the destination', async () => {
-    mocks.fetch.mockResolvedValueOnce(Response.redirect('https://other.test/', 307))
+  it.each([301, 302, 303, 307, 308])('rejects a %i redirect without forwarding the destination', async (status) => {
+    mocks.fetch.mockResolvedValueOnce(Response.redirect('https://other.test/', status))
     stubGlobal('fetch', mocks.fetch)
 
     const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
@@ -70,6 +70,35 @@ describe('openapi proxy', () => {
     expect(mocks.fetch.mock.calls[0]?.[1].redirect).toBe('manual')
     expect(response.status).toBe(502)
     expect(response.headers.get('location')).toBeNull()
+  })
+
+  it('preserves a 304 response without adding a body or a content type', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"v1"' } }))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.status).toBe(304)
+    expect(response.body).toBeNull()
+    expect(response.headers.get('etag')).toBe('"v1"')
+    expect(response.headers.get('content-type')).toBeNull()
+  })
+
+  it('keeps structured API errors as JSON', async () => {
+    const problem = { title: 'Invalid request' }
+    mocks.fetch.mockResolvedValueOnce(
+      new Response(JSON.stringify(problem), {
+        status: 400,
+        headers: { 'content-type': 'application/problem+json; charset=utf-8' },
+      }),
+    )
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('content-type')).toBe('application/json')
+    await expect(response.json()).resolves.toEqual(problem)
   })
 
   it.each(['text/html', 'image/svg+xml'])('serves %s as inert text', async (type) => {
