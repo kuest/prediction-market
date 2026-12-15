@@ -184,6 +184,13 @@ describe('live series chart successor lookup', () => {
     expect(findLiveSeriesEvent).not.toHaveBeenCalled()
   })
 
+  it('keeps an unavailable feed out of the public chart copy', () => {
+    mocks.feedUnavailable = true
+    render(<EventLiveSeriesChart event={event} config={config} seriesEvents={seriesEvents} isMobile={false} />)
+    expect(mocks.header).toHaveBeenLastCalledWith(expect.objectContaining({ currentPrice: null, delta: null }))
+    expect(screen.queryByText(/contact the operator/i)).not.toBeInTheDocument()
+  })
+
   it('uses only Binance Spot live and retains Chainlink for the official hourly close', () => {
     const canonicalConfig: EventLiveChartConfig = {
       ...config,

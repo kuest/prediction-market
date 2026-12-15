@@ -60,21 +60,30 @@ async function loadEventSeriesData(
     return { seriesEvents: [], liveChartConfig: null }
   }
 
-  const [seriesEventsResult, liveChartConfigResult] = await Promise.all([
+  const [seriesEventsResult, liveChartConfigResult] = await Promise.allSettled([
     EventRepository.getSeriesEventsBySeriesSlug(seriesSlug),
     EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug),
   ])
 
-  if (seriesEventsResult.error) {
-    throw new Error('Failed to load event series events.', { cause: seriesEventsResult.error })
+  const seriesError =
+    seriesEventsResult.status === 'rejected' ? seriesEventsResult.reason : seriesEventsResult.value.error
+  const chartError =
+    liveChartConfigResult.status === 'rejected' ? liveChartConfigResult.reason : liveChartConfigResult.value.error
+  const seriesFailed = seriesEventsResult.status === 'rejected' || Boolean(seriesError)
+  const chartFailed = liveChartConfigResult.status === 'rejected' || Boolean(chartError)
+
+  if (seriesFailed) {
+    console.warn('Failed to load event series events:', seriesSlug, seriesError)
   }
-  if (liveChartConfigResult.error) {
-    throw new Error('Failed to load event live chart config.', { cause: liveChartConfigResult.error })
+  if (chartFailed) {
+    console.warn('Failed to load event live chart config:', seriesSlug, chartError)
   }
 
   return {
-    seriesEvents: seriesEventsResult.data ?? [],
-    liveChartConfig: liveChartConfigResult.data ?? null,
+    seriesEvents:
+      seriesEventsResult.status === 'fulfilled' && !seriesFailed ? (seriesEventsResult.value.data ?? []) : [],
+    liveChartConfig:
+      liveChartConfigResult.status === 'fulfilled' && !chartFailed ? (liveChartConfigResult.value.data ?? null) : null,
   }
 }
 

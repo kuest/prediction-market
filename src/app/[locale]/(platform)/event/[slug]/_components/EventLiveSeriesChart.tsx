@@ -980,11 +980,6 @@ function EventLiveSeriesChartContent({
       <div className="min-h-96">
         {isLiveView ? (
           <div className="grid gap-1">
-            {feedUnavailable && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t('Live price unavailable for this market’s configured source or TWAP window. Contact the operator.')}
-              </p>
-            )}
             {realtimeTopic === 'price.equity' && !isEventClosed && !feedUnavailable && marketStatus !== 'open' && (
               <p role="status" className="text-sm text-muted-foreground">
                 {marketStatus === 'closed' ? t('Market closed') : t('Market status unavailable')}

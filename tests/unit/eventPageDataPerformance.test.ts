@@ -116,17 +116,29 @@ describe('event page first-load data', () => {
   })
 
   it.each(['series', 'chart'] as const)(
-    'rejects a transient %s failure so enclosing caches cannot store a degraded page',
+    'keeps the event and the healthy query results when %s fails',
     async (query) => {
-      mocks[query].mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
-
-      await expect(loadEventPagePublicContentData(event.slug, 'en')).rejects.toThrow('Failed to load event')
-
       const config = { series_slug: 'btc-5m', enabled: true }
+      const next = { ...event, id: 'btc-next', slug: 'bitcoin-next', end_date: '2026-11-15T16:05:00Z' }
+      mocks.series.mockResolvedValue({ data: [next], error: null })
       mocks.chart.mockResolvedValue({ data: config, error: null })
+      if (query === 'chart') {
+        mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
+      } else {
+        mocks.series.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+      }
+
+      const degraded = await loadEventPagePublicContentData(event.slug, 'en')
+      expect(degraded?.event).toBe(event)
+      expect(degraded?.liveChartConfig).toEqual(query === 'chart' ? null : config)
+      expect(degraded?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
+      expect(degraded?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(query === 'chart')
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
+
       const result = await loadEventPagePublicContentData(event.slug, 'en')
       expect(result?.liveChartConfig).toEqual(config)
-      expect(result?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
+      expect(result?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(true)
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
     },
   )
 })
