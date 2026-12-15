@@ -58,5 +58,58 @@ describe('openapi proxy', () => {
     expect(upstreamHeaders.get('authorization')).toBe('Bearer docs-token')
     expect(response.headers.get('set-cookie')).toBeNull()
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    expect(response.headers.get('content-type')).toBe('application/json')
+  })
+
+  it.each([301, 302, 303, 307, 308])('rejects a %i redirect without forwarding the destination', async (status) => {
+    mocks.fetch.mockResolvedValueOnce(Response.redirect('https://other.test/', status))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(mocks.fetch.mock.calls[0]?.[1].redirect).toBe('manual')
+    expect(response.status).toBe(502)
+    expect(response.headers.get('location')).toBeNull()
+  })
+
+  it('preserves a 304 response without adding a body or a content type', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"v1"' } }))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.status).toBe(304)
+    expect(response.body).toBeNull()
+    expect(response.headers.get('etag')).toBe('"v1"')
+    expect(response.headers.get('content-type')).toBeNull()
+  })
+
+  it('keeps structured API errors as JSON', async () => {
+    const problem = { title: 'Invalid request' }
+    mocks.fetch.mockResolvedValueOnce(
+      new Response(JSON.stringify(problem), {
+        status: 400,
+        headers: { 'content-type': 'application/problem+json; charset=utf-8' },
+      }),
+    )
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('content-type')).toBe('application/json')
+    await expect(response.json()).resolves.toEqual(problem)
+  })
+
+  it.each(['text/html', 'image/svg+xml'])('serves %s as inert text', async (type) => {
+    mocks.fetch.mockResolvedValueOnce(new Response('example', { headers: { 'content-type': type } }))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(response.headers.get('content-security-policy')).toContain('sandbox')
+    expect(await response.text()).toBe('example')
   })
 })

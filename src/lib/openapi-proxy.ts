@@ -1,3 +1,4 @@
+import { isJsonContentType } from '@/lib/openapi-playground-result'
 import { OPENAPI_SERVER_URLS } from '@/lib/openapi-servers'
 import resolveSiteUrl from '@/lib/site-url'
 
@@ -93,14 +94,29 @@ async function proxy(request: Request): Promise<Response> {
       cache: 'no-cache',
       headers: requestHeaders,
       body: canHaveBody ? await request.arrayBuffer() : undefined,
-      redirect: 'follow',
+      redirect: 'manual',
     })
+    if ([301, 302, 303, 307, 308].includes(upstreamResponse.status)) {
+      await upstreamResponse.body?.cancel()
+      return toProxyError('[Proxy] Upstream redirects are not allowed.', 502)
+    }
+
     const responseHeaders = new Headers(upstreamResponse.headers)
 
     responseHeaders.delete('content-encoding')
     responseHeaders.delete('content-length')
+    responseHeaders.delete('refresh')
     responseHeaders.delete('set-cookie')
     responseHeaders.delete('transfer-encoding')
+    const contentType = responseHeaders.get('content-type')
+    if (contentType || upstreamResponse.status !== 304) {
+      responseHeaders.set(
+        'Content-Type',
+        isJsonContentType(contentType) ? 'application/json' : 'text/plain; charset=utf-8',
+      )
+    }
+    responseHeaders.set('X-Content-Type-Options', 'nosniff')
+    responseHeaders.set('Content-Security-Policy', "default-src 'none'; sandbox")
     responseHeaders.set('X-Forwarded-Host', upstreamResponse.url)
     responseHeaders.forEach((_value, key) => {
       if (key.toLowerCase().startsWith('access-control-')) {
@@ -108,7 +124,7 @@ async function proxy(request: Request): Promise<Response> {
       }
     })
 
-    const body = method === 'HEAD' ? null : await upstreamResponse.arrayBuffer()
+    const body = method === 'HEAD' || upstreamResponse.body === null ? null : await upstreamResponse.arrayBuffer()
 
     return new Response(body, {
       status: upstreamResponse.status,

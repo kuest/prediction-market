@@ -9,11 +9,16 @@ function resolveRedirectTarget(request: Request) {
   const url = new URL(request.url)
   const toParam = url.searchParams.get('to')
 
-  if (!toParam || !toParam.startsWith('/') || toParam.startsWith('//')) {
+  if (!toParam?.startsWith('/') || toParam.startsWith('//') || /[\\\p{Cc}]/u.test(toParam)) {
     return '/'
   }
 
-  return toParam
+  const target = new URL(toParam, url)
+  if (target.origin !== url.origin || target.pathname.startsWith('//')) {
+    return '/'
+  }
+
+  return `${target.pathname}${target.search}${target.hash}`
 }
 
 function createRelativeRedirect(location: string) {

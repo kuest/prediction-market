@@ -1,4 +1,4 @@
-function isJsonContentType(contentType: string | null): boolean {
+export function isJsonContentType(contentType: string | null): boolean {
   const mimeType = contentType?.split(';', 1)[0]?.trim().toLowerCase()
   return mimeType === 'application/json' || Boolean(mimeType?.endsWith('+json'))
 }

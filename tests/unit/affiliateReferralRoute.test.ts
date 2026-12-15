@@ -29,13 +29,13 @@ describe('affiliate referral route', () => {
 
   it('uses a relative redirect while storing the canonical affiliate code', async () => {
     const { GET } = await import('@/app/[locale]/(platform)/r/[code]/route')
-    const response = await GET(new Request('https://0.0.0.0:3000/r/alice?to=/event/market'), {
+    const response = await GET(new Request('https://0.0.0.0:3000/r/alice?to=/event/market%3Ftab%3Dinfo%23details'), {
       params: Promise.resolve({ code: 'alice' }),
     })
 
     expect(mocks.getAffiliateByReference).toHaveBeenCalledWith('alice')
     expect(response.status).toBe(307)
-    expect(response.headers.get('location')).toBe('/event/market')
+    expect(response.headers.get('location')).toBe('/event/market?tab=info#details')
     expect(JSON.parse(response.cookies.get('platform_affiliate')?.value ?? '{}')).toEqual({
       affiliateCode: 'a1b2c3d4',
       timestamp: expect.any(Number),
