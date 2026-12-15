@@ -93,14 +93,27 @@ async function proxy(request: Request): Promise<Response> {
       cache: 'no-cache',
       headers: requestHeaders,
       body: canHaveBody ? await request.arrayBuffer() : undefined,
-      redirect: 'follow',
+      redirect: 'manual',
     })
+    if (upstreamResponse.status >= 300 && upstreamResponse.status < 400) {
+      await upstreamResponse.body?.cancel()
+      return toProxyError('[Proxy] Upstream redirects are not allowed.', 502)
+    }
+
     const responseHeaders = new Headers(upstreamResponse.headers)
 
     responseHeaders.delete('content-encoding')
     responseHeaders.delete('content-length')
+    responseHeaders.delete('refresh')
     responseHeaders.delete('set-cookie')
     responseHeaders.delete('transfer-encoding')
+    const contentType = responseHeaders.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    responseHeaders.set(
+      'Content-Type',
+      contentType === 'application/json' ? 'application/json' : 'text/plain; charset=utf-8',
+    )
+    responseHeaders.set('X-Content-Type-Options', 'nosniff')
+    responseHeaders.set('Content-Security-Policy', "default-src 'none'; sandbox")
     responseHeaders.set('X-Forwarded-Host', upstreamResponse.url)
     responseHeaders.forEach((_value, key) => {
       if (key.toLowerCase().startsWith('access-control-')) {

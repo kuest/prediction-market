@@ -58,5 +58,29 @@ describe('openapi proxy', () => {
     expect(upstreamHeaders.get('authorization')).toBe('Bearer docs-token')
     expect(response.headers.get('set-cookie')).toBeNull()
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    expect(response.headers.get('content-type')).toBe('application/json')
+  })
+
+  it('rejects upstream redirects without forwarding the destination', async () => {
+    mocks.fetch.mockResolvedValueOnce(Response.redirect('https://other.test/', 307))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(mocks.fetch.mock.calls[0]?.[1].redirect).toBe('manual')
+    expect(response.status).toBe(502)
+    expect(response.headers.get('location')).toBeNull()
+  })
+
+  it.each(['text/html', 'image/svg+xml'])('serves %s as inert text', async (type) => {
+    mocks.fetch.mockResolvedValueOnce(new Response('example', { headers: { 'content-type': type } }))
+    stubGlobal('fetch', mocks.fetch)
+
+    const response = await GET(new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com'))
+
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(response.headers.get('content-security-policy')).toContain('sandbox')
+    expect(await response.text()).toBe('example')
   })
 })
