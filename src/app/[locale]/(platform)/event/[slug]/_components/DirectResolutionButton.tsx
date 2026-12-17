@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useExtracted } from 'next-intl'
 import Image from 'next/image'
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress } from 'viem'
 import { usePublicClient, useSignTypedData, useWalletClient } from 'wagmi'
 
@@ -1177,13 +1177,19 @@ export default function DirectResolutionButton({
 
   // A confirmed proposal may precede Data API indexing. Restore it across refreshes until
   // the authoritative summary includes the reporter.
-  const restorePendingReport = useEffectEvent((scopeKey: string) => {
-    const pendingReport = readPendingResolutionReport(scopeKey)
-    if (!pendingReport) {
-      return
-    }
+  useEffect(() => {
+    const controller = new AbortController()
 
     queueMicrotask(() => {
+      if (controller.signal.aborted) {
+        return
+      }
+
+      const pendingReport = readPendingResolutionReport(reportSummaryScopeKey)
+      if (!pendingReport) {
+        return
+      }
+
       setSelectedOutcome(pendingReport.outcome)
       setReportSummary((current) => {
         const nextSummary = mergePendingResolutionReport(current, pendingReport)
@@ -1191,25 +1197,29 @@ export default function DirectResolutionButton({
         return nextSummary
       })
     })
-  })
 
-  useEffect(() => {
-    restorePendingReport(reportSummaryScopeKey)
+    return () => controller.abort()
   }, [reportSummaryScopeKey])
 
-  const refreshDirectReportSummary = useEffectEvent(() => {
+  useEffect(() => {
     if (!isDirect || !publicClient) {
       return
     }
-    if (isResolved) {
-      resolutionRewardAmountChangeRef.current?.(null)
-    }
 
-    void loadReportSummary({ preserveEligibilityOnError: true })
-  })
+    const controller = new AbortController()
+    queueMicrotask(() => {
+      if (controller.signal.aborted) {
+        return
+      }
 
-  useEffect(() => {
-    refreshDirectReportSummary()
+      if (isResolved) {
+        resolutionRewardAmountChangeRef.current?.(null)
+      }
+
+      void loadReportSummary({ preserveEligibilityOnError: true })
+    })
+
+    return () => controller.abort()
   }, [isDirect, isResolved, loadReportSummary, publicClient])
 
   async function checkResolutionAccess() {

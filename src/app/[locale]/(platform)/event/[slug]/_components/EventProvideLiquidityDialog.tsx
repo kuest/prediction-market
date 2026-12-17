@@ -372,7 +372,7 @@ export default function EventProvideLiquidityDialog({
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
         <LiquidityInput
           id="liquidity-budget"
-          label={t('Liquidity budget')}
+          label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
           value={budget}
           suffix="USDC"
           disabled={isSubmitting}
@@ -502,6 +502,7 @@ export default function EventProvideLiquidityDialog({
                   },
                 })
               : t({
+                  id: 'createLiquidityOrders',
                   message: 'Create {count, plural, one {# order} other {# orders}}',
                   values: { count: ladderOrders.length },
                 })}
