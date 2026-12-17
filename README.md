@@ -17,6 +17,10 @@
 </p>
 
 <p align="center">
+  <a href="https://demo.kuest.com"><img src="https://github.com/user-attachments/assets/468ed92d-6982-40d1-bdd6-43c82765a40c" alt="Kuest live demo: Bitcoin Up or Down 15-minute market" /></a>
+</p>
+
+<p align="center">
   <a href="https://discord.gg/kuest"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&style=social" /></a>
   &nbsp;
   <a href="https://github.com/kuest/prediction-market"><img src="https://img.shields.io/github/stars/kuest/prediction-market?style=social" alt="GitHub Stars" /></a>
