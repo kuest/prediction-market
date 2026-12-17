@@ -80,13 +80,13 @@ Kalshi can do that one deal at a time. Kuest makes the same capability available
 
 ## Who is this for
 
-| Operator type                         | Why prediction markets                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Operator type                         | Why prediction markets                                                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Brokerages & investment platforms** | Add a new asset class for clients: event contracts on rates, elections, and macro indicators. XP just did this with Kalshi. You can do it without the bilateral deal. |
-| **Financial media & news groups**     | Turn your audience's market conviction into a tradeable product. Embed live markets. Earn fees instead of running ads.                                             |
-| **Fintech & neobrokers**              | Differentiate with an instrument your competitors don't offer. First mover in your market.                                                                         |
-| **Crypto projects & DAOs**            | Launch community prediction markets with on-chain fee distribution and shared liquidity.                                                                           |
-| **Creators & communities**            | Sports, politics, entertainment, or any niche with a passionate audience.                                                                                            |
+| **Financial media & news groups**     | Turn your audience's market conviction into a tradeable product. Embed live markets. Earn fees instead of running ads.                                                |
+| **Fintech & neobrokers**              | Differentiate with an instrument your competitors don't offer. First mover in your market.                                                                            |
+| **Crypto projects & DAOs**            | Launch community prediction markets with on-chain fee distribution and shared liquidity.                                                                              |
+| **Creators & communities**            | Sports, politics, entertainment, or any niche with a passionate audience.                                                                                             |
 
 ---
 
