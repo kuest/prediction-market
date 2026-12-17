@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useExtracted } from 'next-intl'
 import Image from 'next/image'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress } from 'viem'
 import { usePublicClient, useSignTypedData, useWalletClient } from 'wagmi'
 
@@ -1177,8 +1177,8 @@ export default function DirectResolutionButton({
 
   // A confirmed proposal may precede Data API indexing. Restore it across refreshes until
   // the authoritative summary includes the reporter.
-  useEffect(() => {
-    const pendingReport = readPendingResolutionReport(reportSummaryScopeKey)
+  const restorePendingReport = useEffectEvent((scopeKey: string) => {
+    const pendingReport = readPendingResolutionReport(scopeKey)
     if (!pendingReport) {
       return
     }
@@ -1191,9 +1191,13 @@ export default function DirectResolutionButton({
         return nextSummary
       })
     })
-  }, [reportSummaryScopeKey])
+  })
 
   useEffect(() => {
+    restorePendingReport(reportSummaryScopeKey)
+  }, [reportSummaryScopeKey])
+
+  const refreshDirectReportSummary = useEffectEvent(() => {
     if (!isDirect || !publicClient) {
       return
     }
@@ -1202,6 +1206,10 @@ export default function DirectResolutionButton({
     }
 
     void loadReportSummary({ preserveEligibilityOnError: true })
+  })
+
+  useEffect(() => {
+    refreshDirectReportSummary()
   }, [isDirect, isResolved, loadReportSummary, publicClient])
 
   async function checkResolutionAccess() {

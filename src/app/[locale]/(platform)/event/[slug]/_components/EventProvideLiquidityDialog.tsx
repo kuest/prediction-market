@@ -44,7 +44,6 @@ import {
 } from '@/lib/optimistic-trading'
 import { buildOrderPayload, submitOrders } from '@/lib/orders'
 import { signOrderPayload } from '@/lib/orders/signing'
-import { MIN_LIMIT_ORDER_SHARES } from '@/lib/orders/validation'
 import { isTradingAuthRequiredError } from '@/lib/trading-auth/errors'
 import { refreshTradingPositionsAfterMutation } from '@/lib/trading-cache'
 import { cn } from '@/lib/utils'
@@ -99,7 +98,7 @@ export default function EventProvideLiquidityDialog({
   const normalizeOutcomeLabel = useOutcomeLabel()
   const { signTypedDataAsync } = useSignTypedData()
   const { runWithSignaturePrompt } = useSignaturePromptRunner()
-  const [depth, setDepth] = useState('5')
+  const [budget, setBudget] = useState('15')
   const [centerPriceCents, setCenterPriceCents] = useState(50)
   const [levelsPerSide, setLevelsPerSide] = useState(3)
   const [priceStepCents, setPriceStepCents] = useState(2)
@@ -113,16 +112,16 @@ export default function EventProvideLiquidityDialog({
     ? normalizeOutcomeLabel(yesOutcome.outcome_text) || yesOutcome.outcome_text
     : ''
   const secondaryOutcomeLabel = noOutcome ? normalizeOutcomeLabel(noOutcome.outcome_text) || noOutcome.outcome_text : ''
-  const numericDepth = Number.parseFloat(depth)
+  const numericBudget = Number.parseFloat(budget)
   const ladderOrders = useMemo(
     () =>
       buildLiquidityLadder({
         centerPriceCents,
         levelsPerSide,
         priceStepCents,
-        sharesPerOrder: numericDepth,
+        budgetUsdc: numericBudget,
       }),
-    [centerPriceCents, levelsPerSide, numericDepth, priceStepCents],
+    [centerPriceCents, levelsPerSide, numericBudget, priceStepCents],
   )
   const requiredBalance = getLiquidityLadderRequiredBalance(ladderOrders)
   const noPriceCents = 100 - centerPriceCents
@@ -144,10 +143,8 @@ export default function EventProvideLiquidityDialog({
     if (isBalanceError) {
       return t('Could not validate USDC balance right now.')
     }
-    if (!Number.isFinite(numericDepth) || numericDepth < MIN_LIMIT_ORDER_SHARES) {
-      return t('Depth must be at least {minimum} shares.', {
-        minimum: MIN_LIMIT_ORDER_SHARES.toString(),
-      })
+    if (ladderOrders.length === 0) {
+      return t('Invalid amount')
     }
     if (isNegRiskMarket && !isCurrentNegRiskAdapterAddress(negRiskAdapterAddress)) {
       return t('This action is currently unavailable for this market.')
@@ -161,7 +158,7 @@ export default function EventProvideLiquidityDialog({
   })()
 
   function resetForm() {
-    setDepth('5')
+    setBudget('15')
     setCenterPriceCents(50)
     setLevelsPerSide(3)
     setPriceStepCents(2)
@@ -373,24 +370,15 @@ export default function EventProvideLiquidityDialog({
   return (
     <ResponsiveTradingDialog open={open} title={t('Provide initial liquidity')} onOpenChange={handleOpenChange}>
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
+        <LiquidityInput
+          id="liquidity-budget"
+          label={t('Liquidity budget')}
+          value={budget}
+          suffix="USDC"
+          disabled={isSubmitting}
+          onChange={(value) => sanitizeDecimalDraft(value, setBudget)}
+        />
         <div className="grid grid-cols-2 gap-3">
-          <LiquidityInput
-            id="liquidity-depth"
-            label={t({
-              id: 'PA6So0',
-              message: 'Shares per level',
-            })}
-            value={depth}
-            suffix={t({
-              id: 'liquidityShareCount',
-              message: '{count, plural, one {share} other {shares}}',
-              values: {
-                count: Number.isFinite(numericDepth) ? numericDepth : 0,
-              },
-            })}
-            disabled={isSubmitting}
-            onChange={(value) => sanitizeDecimalDraft(value, setDepth)}
-          />
           <LiquidityIntegerInput
             id="liquidity-levels"
             label={t('Levels per side')}
@@ -657,8 +645,9 @@ function SimulatedOrderBook({
       <div className="truncate border-b bg-muted/40 px-3 py-2 text-center text-xs font-semibold" title={outcomeLabel}>
         {outcomeLabel}
       </div>
-      <div className="grid grid-cols-2 border-b px-2 py-1.5 text-2xs font-medium text-muted-foreground">
+      <div className="grid grid-cols-3 border-b px-2 py-1.5 text-2xs font-medium text-muted-foreground">
         <span>{t('Price')}</span>
+        <span className="text-right">{t('Shares')}</span>
         <span className="text-right">{t('Total')}</span>
       </div>
       {asks.map((order) => (
@@ -693,7 +682,7 @@ function SimulatedOrderBookRow({
     maximumCumulativeValue > 0 ? Math.max(12, (order.cumulativeValue / maximumCumulativeValue) * 100) : 0
 
   return (
-    <div className="relative grid grid-cols-2 px-2 py-1.5 text-xs">
+    <div className="relative grid grid-cols-3 px-2 py-1.5 text-xs">
       <span
         aria-hidden
         className={cn('absolute inset-y-0 left-0', order.side === 'buy' ? 'bg-yes/8' : 'bg-no/8')}
@@ -702,6 +691,7 @@ function SimulatedOrderBookRow({
       <span className={cn('relative font-semibold', order.side === 'buy' ? 'text-yes' : 'text-no')}>
         {order.priceCents}¢
       </span>
+      <span className="relative text-right text-foreground">{order.shares}</span>
       <span className="relative text-right text-foreground">{formatCurrency(order.cumulativeValue)}</span>
     </div>
   )
@@ -710,6 +700,7 @@ function SimulatedOrderBookRow({
 interface CumulativePreviewRow {
   side: 'buy' | 'sell'
   priceCents: number
+  shares: number
   cumulativeValue: number
 }
 
@@ -734,6 +725,7 @@ function buildCumulativePreviewRows(
     .map((order) => ({
       side: order.side,
       priceCents: order.priceCents,
+      shares: order.shares,
       cumulativeValue: Number((cumulativeValueByPrice.get(order.priceCents) ?? 0).toFixed(6)),
     }))
 }

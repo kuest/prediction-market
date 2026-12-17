@@ -1,7 +1,7 @@
 'use client'
 
 import { useExtracted } from 'next-intl'
-import { useCallback, useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState, useTransition } from 'react'
 import { useAccount, useSignMessage, useSignTypedData } from 'wagmi'
 
 import type { User } from '@/types'
@@ -226,25 +226,15 @@ export default function SettingsDeleteAccountContent({ user }: { user: User }) {
     [deleteCommunityData, deleteRelayerData, setError, setShouldResumeDeleteAfterWalletConnection, startTransition, t],
   )
 
-  useEffect(
-    function resumeDeleteAfterWalletConnection() {
-      const resumedWalletAddress =
-        shouldResumeDeleteAfterWalletConnection && isDialogOpen && isDeleteConfirmed && !isPending
-          ? linkedWalletAddress
-          : null
-      if (resumedWalletAddress) {
-        runDeleteAccount(resumedWalletAddress)
-      }
-    },
-    [
-      isDeleteConfirmed,
-      isDialogOpen,
-      isPending,
-      linkedWalletAddress,
-      runDeleteAccount,
-      shouldResumeDeleteAfterWalletConnection,
-    ],
-  )
+  const resumeDeleteAfterWalletConnection = useEffectEvent((address: `0x${string}` | null) => {
+    if (address && shouldResumeDeleteAfterWalletConnection && isDialogOpen && isDeleteConfirmed && !isPending) {
+      runDeleteAccount(address)
+    }
+  })
+
+  useEffect(() => {
+    resumeDeleteAfterWalletConnection(linkedWalletAddress)
+  }, [isDeleteConfirmed, isDialogOpen, isPending, linkedWalletAddress, shouldResumeDeleteAfterWalletConnection])
 
   function handleDeleteAccount() {
     setError(null)

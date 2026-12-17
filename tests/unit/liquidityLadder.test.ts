@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 
 import type { Market } from '@/types'
 
-import { MAX_ORDER_SUBMISSION_ORDERS } from '@/lib/constants'
+import { MAX_ORDER_SUBMISSION_ORDERS, ORDER_SIDE, ORDER_TYPE } from '@/lib/constants'
 import {
   buildLiquidityLadder,
   canProvideMarketLiquidity,
@@ -10,6 +10,7 @@ import {
   getLiquidityLadderRequiredBalance,
   MAX_LIQUIDITY_LADDER_LEVELS,
 } from '@/lib/liquidity-ladder'
+import { calculateOrderAmounts } from '@/lib/orders'
 
 describe('liquidity ladder', () => {
   it('submits only buys and previews their complementary asks', () => {
@@ -17,7 +18,7 @@ describe('liquidity ladder', () => {
       centerPriceCents: 60,
       levelsPerSide: 2,
       priceStepCents: 2,
-      sharesPerOrder: 5,
+      budgetUsdc: 9.4,
     })
 
     expect(orders).toEqual([
@@ -46,7 +47,7 @@ describe('liquidity ladder', () => {
       centerPriceCents: 1,
       levelsPerSide: 3,
       priceStepCents: 1,
-      sharesPerOrder: 2,
+      budgetUsdc: 5.84,
     })
 
     expect(orders).toEqual([
@@ -66,7 +67,7 @@ describe('liquidity ladder', () => {
       centerPriceCents: 50,
       levelsPerSide: 99,
       priceStepCents: 1,
-      sharesPerOrder: 1,
+      budgetUsdc: 1000,
     })
 
     expect(MAX_LIQUIDITY_LADDER_LEVELS).toBe(Math.floor(MAX_ORDER_SUBMISSION_ORDERS / 2))
@@ -84,10 +85,36 @@ describe('liquidity ladder', () => {
         centerPriceCents: 50,
         levelsPerSide: 3,
         priceStepCents: 2,
-        sharesPerOrder: 5,
+        budgetUsdc: 100,
         ...invalidInput,
       }),
     ).toEqual([])
+  })
+
+  it('rounds shares down and keeps the buy orders within the budget', () => {
+    const orders = buildLiquidityLadder({
+      centerPriceCents: 50,
+      levelsPerSide: 5,
+      priceStepCents: 1,
+      budgetUsdc: 1000,
+    })
+
+    expect(orders).toHaveLength(10)
+    expect(orders.every((order) => order.shares === 212.76)).toBe(true)
+    const makerAmount = orders.reduce(
+      (total, order) =>
+        total +
+        calculateOrderAmounts({
+          side: ORDER_SIDE.BUY,
+          orderType: ORDER_TYPE.LIMIT,
+          amount: '',
+          limitPrice: String(order.priceCents),
+          limitShares: String(order.shares),
+        }).makerAmount,
+      0n,
+    )
+    expect(makerAmount).toBe(999_972_000n)
+    expect(makerAmount <= 1_000_000_000n).toBe(true)
   })
 
   it('only enables provisioning while a binary market can accept orders', () => {

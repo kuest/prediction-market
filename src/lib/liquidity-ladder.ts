@@ -19,7 +19,7 @@ interface BuildLiquidityLadderArgs {
   centerPriceCents: number
   levelsPerSide: number
   priceStepCents: number
-  sharesPerOrder: number
+  budgetUsdc: number
 }
 
 function clampInteger(value: number, minimum: number, maximum: number) {
@@ -30,14 +30,14 @@ export function buildLiquidityLadder({
   centerPriceCents,
   levelsPerSide,
   priceStepCents,
-  sharesPerOrder,
+  budgetUsdc,
 }: BuildLiquidityLadderArgs): LiquidityLadderOrder[] {
   if (
     !Number.isFinite(centerPriceCents) ||
     !Number.isFinite(levelsPerSide) ||
     !Number.isFinite(priceStepCents) ||
-    !Number.isFinite(sharesPerOrder) ||
-    sharesPerOrder <= 0
+    !Number.isFinite(budgetUsdc) ||
+    budgetUsdc <= 0
   ) {
     return []
   }
@@ -45,22 +45,29 @@ export function buildLiquidityLadder({
   const center = clampInteger(centerPriceCents, MIN_LIQUIDITY_PRICE_CENTS, MAX_LIQUIDITY_PRICE_CENTS)
   const levelCount = clampInteger(levelsPerSide, 1, MAX_LIQUIDITY_LADDER_LEVELS)
   const step = clampInteger(priceStepCents, 1, MAX_LIQUIDITY_PRICE_CENTS)
-  const normalizedShares = Number(sharesPerOrder.toFixed(2))
-  if (normalizedShares <= 0) {
+  function buildOutcomePrices(outcomeCenter: number) {
+    return [
+      ...new Set(
+        Array.from({ length: levelCount }, (_, index) =>
+          Math.max(MIN_LIQUIDITY_PRICE_CENTS, outcomeCenter - step * (index + 1)),
+        ),
+      ),
+    ]
+  }
+
+  const yesPrices = buildOutcomePrices(center)
+  const noPrices = buildOutcomePrices(100 - center)
+  const totalPriceCents = [...yesPrices, ...noPrices].reduce((total, price) => total + price, 0)
+  const budgetCents = Math.round(budgetUsdc * 100)
+  const shares = Math.floor((budgetCents * 100) / totalPriceCents) / 100
+  if (shares <= 0) {
     return []
   }
 
-  function buildOutcomeOrders(outcomeIndex: typeof OUTCOME_INDEX.YES | typeof OUTCOME_INDEX.NO, outcomeCenter: number) {
-    const bids = new Map<number, LiquidityLadderOrder>()
-    for (let index = 1; index <= levelCount; index += 1) {
-      const priceCents = Math.max(MIN_LIQUIDITY_PRICE_CENTS, outcomeCenter - step * index)
-      bids.set(priceCents, { outcomeIndex, priceCents, shares: normalizedShares })
-    }
-
-    return [...bids.values()]
-  }
-
-  return [...buildOutcomeOrders(OUTCOME_INDEX.YES, center), ...buildOutcomeOrders(OUTCOME_INDEX.NO, 100 - center)]
+  return [
+    ...yesPrices.map((priceCents) => ({ outcomeIndex: OUTCOME_INDEX.YES, priceCents, shares })),
+    ...noPrices.map((priceCents) => ({ outcomeIndex: OUTCOME_INDEX.NO, priceCents, shares })),
+  ]
 }
 
 export function getLiquidityLadderRequiredBalance(orders: LiquidityLadderOrder[]) {
