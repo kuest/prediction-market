@@ -22,27 +22,18 @@ import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
 import { toast } from '@/components/ui/toast'
 import { useAffiliateOrderMetadata } from '@/hooks/useAffiliateOrderMetadata'
-import { useAppKit } from '@/hooks/useAppKit'
 import { DEPOSIT_WALLET_BALANCE_QUERY_KEY, useBalance } from '@/hooks/useBalance'
 import { useOutcomeLabel } from '@/hooks/useOutcomeLabel'
 import { useSignaturePromptRunner } from '@/hooks/useSignaturePromptRunner'
 import { Link } from '@/i18n/navigation'
 import { MAX_AMOUNT_INPUT } from '@/lib/amount-input'
 import { addressToBuilderCode } from '@/lib/builder-code'
-import {
-  CLOB_ORDER_TYPE,
-  DEFAULT_CONDITION_PARTITION,
-  getExchangeEip712Domain,
-  ORDER_SIDE,
-  ORDER_TYPE,
-  OUTCOME_INDEX,
-} from '@/lib/constants'
-import { ZERO_BYTES32 } from '@/lib/contracts'
-import { toMicro } from '@/lib/formatters'
+import { CLOB_ORDER_TYPE, getExchangeEip712Domain, ORDER_SIDE, ORDER_TYPE, OUTCOME_INDEX } from '@/lib/constants'
 import {
   buildLiquidityLadder,
   canProvideMarketLiquidity,
-  getLiquidityLadderRequirements,
+  getLiquidityLadderPreview,
+  getLiquidityLadderRequiredBalance,
   MAX_LIQUIDITY_LADDER_LEVELS,
 } from '@/lib/liquidity-ladder'
 import { isCurrentNegRiskAdapterAddress, resolveNegRiskAdapterAddressFromMetadata } from '@/lib/neg-risk-adapter'
@@ -53,13 +44,10 @@ import {
 } from '@/lib/optimistic-trading'
 import { buildOrderPayload, submitOrders } from '@/lib/orders'
 import { signOrderPayload } from '@/lib/orders/signing'
-import { MIN_LIMIT_ORDER_SHARES } from '@/lib/orders/validation'
 import { isTradingAuthRequiredError } from '@/lib/trading-auth/errors'
 import { refreshTradingPositionsAfterMutation } from '@/lib/trading-cache'
 import { cn } from '@/lib/utils'
 import { isUserRejectedRequestError, normalizeAddress } from '@/lib/wallet'
-import { signAndSubmitDepositWalletCalls } from '@/lib/wallet/client'
-import { buildNegRiskSplitPositionCall, buildSplitPositionCall } from '@/lib/wallet/transactions'
 import { useUser } from '@/stores/useUser'
 
 interface EventProvideLiquidityDialogProps {
@@ -93,11 +81,6 @@ function formatCurrency(value: number) {
   })
 }
 
-function isWholeCentAmount(value: number) {
-  const scaled = value * 100
-  return Number.isFinite(scaled) && Math.abs(scaled - Math.round(scaled)) < 1e-8
-}
-
 export default function EventProvideLiquidityDialog({
   open,
   market,
@@ -109,15 +92,13 @@ export default function EventProvideLiquidityDialog({
   const locale = useLocale()
   const queryClient = useQueryClient()
   const user = useUser()
-  const { open: openAppKit } = useAppKit()
   const { ensureTradingReady, openTradeRequirements } = useTradingOnboarding()
   const { balance, isLoadingBalance, isBalanceError, refetchBalance } = useBalance({ enabled: open })
   const affiliateMetadata = useAffiliateOrderMetadata()
   const normalizeOutcomeLabel = useOutcomeLabel()
   const { signTypedDataAsync } = useSignTypedData()
   const { runWithSignaturePrompt } = useSignaturePromptRunner()
-  const [splitAmount, setSplitAmount] = useState('15')
-  const [depth, setDepth] = useState('5')
+  const [budget, setBudget] = useState('15')
   const [centerPriceCents, setCenterPriceCents] = useState(50)
   const [levelsPerSide, setLevelsPerSide] = useState(3)
   const [priceStepCents, setPriceStepCents] = useState(2)
@@ -131,23 +112,21 @@ export default function EventProvideLiquidityDialog({
     ? normalizeOutcomeLabel(yesOutcome.outcome_text) || yesOutcome.outcome_text
     : ''
   const secondaryOutcomeLabel = noOutcome ? normalizeOutcomeLabel(noOutcome.outcome_text) || noOutcome.outcome_text : ''
-  const numericSplitAmount = Number.parseFloat(splitAmount)
-  const numericDepth = Number.parseFloat(depth)
+  const numericBudget = Number.parseFloat(budget)
   const ladderOrders = useMemo(
     () =>
       buildLiquidityLadder({
         centerPriceCents,
         levelsPerSide,
         priceStepCents,
-        sharesPerOrder: numericDepth,
+        budgetUsdc: numericBudget,
       }),
-    [centerPriceCents, levelsPerSide, numericDepth, priceStepCents],
+    [centerPriceCents, levelsPerSide, numericBudget, priceStepCents],
   )
-  const requirements = useMemo(() => getLiquidityLadderRequirements(ladderOrders), [ladderOrders])
-  const requiredBalance = (Number.isFinite(numericSplitAmount) ? numericSplitAmount : 0) + requirements.bidCost
+  const requiredBalance = getLiquidityLadderRequiredBalance(ladderOrders)
   const noPriceCents = 100 - centerPriceCents
-  const primaryOrders = ladderOrders.filter((order) => order.outcomeIndex === OUTCOME_INDEX.YES)
-  const secondaryOrders = ladderOrders.filter((order) => order.outcomeIndex === OUTCOME_INDEX.NO)
+  const primaryOrders = getLiquidityLadderPreview(ladderOrders, OUTCOME_INDEX.YES)
+  const secondaryOrders = getLiquidityLadderPreview(ladderOrders, OUTCOME_INDEX.NO)
   const builderCode = addressToBuilderCode(affiliateMetadata.referrerAddress)
   const negRiskAdapterAddress = resolveNegRiskAdapterAddressFromMetadata(market.metadata, market.condition?.oracle)
   const isNegRiskMarket = Boolean(market.neg_risk || isCurrentNegRiskAdapterAddress(negRiskAdapterAddress))
@@ -164,24 +143,14 @@ export default function EventProvideLiquidityDialog({
     if (isBalanceError) {
       return t('Could not validate USDC balance right now.')
     }
-    if (!Number.isFinite(numericSplitAmount) || numericSplitAmount <= 0 || !isWholeCentAmount(numericSplitAmount)) {
-      return t('Enter a split amount in whole cents.')
-    }
-    if (!Number.isFinite(numericDepth) || numericDepth < MIN_LIMIT_ORDER_SHARES) {
-      return t('Depth must be at least {minimum} shares.', {
-        minimum: MIN_LIMIT_ORDER_SHARES.toString(),
-      })
-    }
-    if (requirements.splitShares > numericSplitAmount + 1e-8) {
-      return t('Split at least {amount} to cover the sell orders.', {
-        amount: formatCurrency(requirements.splitShares),
-      })
+    if (ladderOrders.length === 0) {
+      return t('Invalid amount')
     }
     if (isNegRiskMarket && !isCurrentNegRiskAdapterAddress(negRiskAdapterAddress)) {
       return t('This action is currently unavailable for this market.')
     }
     if (hasInsufficientBalance) {
-      return t('You need {required} available for the split and buy orders.', {
+      return t('You need {required} available for the buy orders.', {
         required: formatCurrency(requiredBalance),
       })
     }
@@ -189,8 +158,7 @@ export default function EventProvideLiquidityDialog({
   })()
 
   function resetForm() {
-    setSplitAmount('15')
-    setDepth('5')
+    setBudget('15')
     setCenterPriceCents(50)
     setLevelsPerSide(3)
     setPriceStepCents(2)
@@ -227,7 +195,6 @@ export default function EventProvideLiquidityDialog({
     }
     const userId = user.id
 
-    const totalSignatures = requirements.signatureCount
     setSignatureProgress(0)
     setIsSubmitting(true)
 
@@ -240,7 +207,7 @@ export default function EventProvideLiquidityDialog({
         const payload = buildOrderPayload({
           makerAddress,
           outcome: orderOutcome,
-          side: ladderOrder.side === 'buy' ? ORDER_SIDE.BUY : ORDER_SIDE.SELL,
+          side: ORDER_SIDE.BUY,
           orderType: ORDER_TYPE.LIMIT,
           amount: '',
           limitPrice: ladderOrder.priceCents.toString(),
@@ -258,7 +225,7 @@ export default function EventProvideLiquidityDialog({
           {
             title: t('Sign order · {current}/{total}', {
               current: signatureNumber.toString(),
-              total: totalSignatures.toString(),
+              total: ladderOrders.length.toString(),
             }),
           },
         )
@@ -275,54 +242,6 @@ export default function EventProvideLiquidityDialog({
         })
         setSignatureProgress(signatureNumber)
       }
-
-      const splitCall = isNegRiskMarket
-        ? buildNegRiskSplitPositionCall({
-            conditionId: market.condition_id as `0x${string}`,
-            amount: toMicro(numericSplitAmount),
-            contract: negRiskAdapterAddress ?? undefined,
-          })
-        : buildSplitPositionCall({
-            conditionId: market.condition_id as `0x${string}`,
-            partition: [...DEFAULT_CONDITION_PARTITION],
-            amount: toMicro(numericSplitAmount),
-            parentCollectionId: ZERO_BYTES32,
-          })
-
-      const splitResponse = await runWithSignaturePrompt(
-        (dismissPrompt, restorePrompt) =>
-          signAndSubmitDepositWalletCalls({
-            user,
-            calls: [splitCall],
-            metadata: 'provide_liquidity_split',
-            signTypedDataAsync,
-            onSigning: restorePrompt,
-            onSigned: dismissPrompt,
-          }),
-        {
-          title: t('Sign split · {current}/{total}', {
-            current: totalSignatures.toString(),
-            total: totalSignatures.toString(),
-          }),
-        },
-      )
-
-      if (splitResponse.error) {
-        if (isTradingAuthRequiredError(splitResponse.error)) {
-          resetForm()
-          onOpenChange(false)
-          openTradeRequirements({ forceTradingAuth: true })
-          return
-        }
-        if (splitResponse.code === 'wallet_connector_not_connected') {
-          toast.error(splitResponse.error)
-          void openAppKit({ view: 'Connect' })
-          return
-        }
-        toast.error(splitResponse.error)
-        return
-      }
-      setSignatureProgress(totalSignatures)
 
       const result = await submitOrders(signedOrders)
       if (result.error) {
@@ -350,7 +269,7 @@ export default function EventProvideLiquidityDialog({
         const orderOutcome = ladderOrder.outcomeIndex === OUTCOME_INDEX.YES ? yesOutcome : noOutcome
         const optimisticOrder = buildOptimisticOpenOrder({
           id: orderResult.orderId ?? signedOrders[index].order.salt.toString(),
-          side: ladderOrder.side,
+          side: 'buy',
           type: CLOB_ORDER_TYPE.GTC,
           price: ladderOrder.priceCents / 100,
           shares: ladderOrder.shares,
@@ -439,7 +358,7 @@ export default function EventProvideLiquidityDialog({
     } catch (error) {
       console.error('Failed to provide liquidity.', error)
       if (isUserRejectedRequestError(error)) {
-        toast.info(t('Liquidity signing was cancelled. Split shares may already be in your wallet.'))
+        toast.info(t('Liquidity signing was cancelled.'))
       } else {
         toast.error(t('We could not add liquidity. Please check your positions and try again.'))
       }
@@ -451,35 +370,15 @@ export default function EventProvideLiquidityDialog({
   return (
     <ResponsiveTradingDialog open={open} title={t('Provide initial liquidity')} onOpenChange={handleOpenChange}>
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
+        <LiquidityInput
+          id="liquidity-budget"
+          label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
+          value={budget}
+          suffix="USDC"
+          disabled={isSubmitting}
+          onChange={(value) => sanitizeDecimalDraft(value, setBudget)}
+        />
         <div className="grid grid-cols-2 gap-3">
-          <LiquidityInput
-            id="liquidity-split-amount"
-            label={t({
-              id: '0Z0dyp',
-              message: 'Amount to split',
-            })}
-            value={splitAmount}
-            suffix="USDC"
-            disabled={isSubmitting}
-            onChange={(value) => sanitizeDecimalDraft(value, setSplitAmount)}
-          />
-          <LiquidityInput
-            id="liquidity-depth"
-            label={t({
-              id: 'PA6So0',
-              message: 'Shares per level',
-            })}
-            value={depth}
-            suffix={t({
-              id: 'liquidityShareCount',
-              message: '{count, plural, one {share} other {shares}}',
-              values: {
-                count: Number.isFinite(numericDepth) ? numericDepth : 0,
-              },
-            })}
-            disabled={isSubmitting}
-            onChange={(value) => sanitizeDecimalDraft(value, setDepth)}
-          />
           <LiquidityIntegerInput
             id="liquidity-levels"
             label={t('Levels per side')}
@@ -599,12 +498,12 @@ export default function EventProvideLiquidityDialog({
                   message: 'Signing orders · {current}/{total}',
                   values: {
                     current: signatureProgress.toString(),
-                    total: requirements.signatureCount.toString(),
+                    total: ladderOrders.length.toString(),
                   },
                 })
               : t({
-                  id: 'qvOJx8',
-                  message: 'Split & create {count, plural, one {# order} other {# orders}}',
+                  id: 'createLiquidityOrders',
+                  message: 'Create {count, plural, one {# order} other {# orders}}',
                   values: { count: ladderOrders.length },
                 })}
           </Button>
@@ -747,8 +646,9 @@ function SimulatedOrderBook({
       <div className="truncate border-b bg-muted/40 px-3 py-2 text-center text-xs font-semibold" title={outcomeLabel}>
         {outcomeLabel}
       </div>
-      <div className="grid grid-cols-2 border-b px-2 py-1.5 text-2xs font-medium text-muted-foreground">
+      <div className="grid grid-cols-3 border-b px-2 py-1.5 text-2xs font-medium text-muted-foreground">
         <span>{t('Price')}</span>
+        <span className="text-right">{t('Shares')}</span>
         <span className="text-right">{t('Total')}</span>
       </div>
       {asks.map((order) => (
@@ -783,7 +683,7 @@ function SimulatedOrderBookRow({
     maximumCumulativeValue > 0 ? Math.max(12, (order.cumulativeValue / maximumCumulativeValue) * 100) : 0
 
   return (
-    <div className="relative grid grid-cols-2 px-2 py-1.5 text-xs">
+    <div className="relative grid grid-cols-3 px-2 py-1.5 text-xs">
       <span
         aria-hidden
         className={cn('absolute inset-y-0 left-0', order.side === 'buy' ? 'bg-yes/8' : 'bg-no/8')}
@@ -792,6 +692,7 @@ function SimulatedOrderBookRow({
       <span className={cn('relative font-semibold', order.side === 'buy' ? 'text-yes' : 'text-no')}>
         {order.priceCents}¢
       </span>
+      <span className="relative text-right text-foreground">{order.shares}</span>
       <span className="relative text-right text-foreground">{formatCurrency(order.cumulativeValue)}</span>
     </div>
   )
@@ -800,6 +701,7 @@ function SimulatedOrderBookRow({
 interface CumulativePreviewRow {
   side: 'buy' | 'sell'
   priceCents: number
+  shares: number
   cumulativeValue: number
 }
 
@@ -824,6 +726,7 @@ function buildCumulativePreviewRows(
     .map((order) => ({
       side: order.side,
       priceCents: order.priceCents,
+      shares: order.shares,
       cumulativeValue: Number((cumulativeValueByPrice.get(order.priceCents) ?? 0).toFixed(6)),
     }))
 }

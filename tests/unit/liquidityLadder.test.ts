@@ -2,75 +2,77 @@ import { describe, expect, it } from 'bun:test'
 
 import type { Market } from '@/types'
 
-import { MAX_ORDER_SUBMISSION_ORDERS } from '@/lib/constants'
+import { MAX_ORDER_SUBMISSION_ORDERS, ORDER_SIDE, ORDER_TYPE } from '@/lib/constants'
 import {
   buildLiquidityLadder,
   canProvideMarketLiquidity,
-  getLiquidityLadderRequirements,
+  getLiquidityLadderPreview,
+  getLiquidityLadderRequiredBalance,
   MAX_LIQUIDITY_LADDER_LEVELS,
 } from '@/lib/liquidity-ladder'
+import { calculateOrderAmounts } from '@/lib/orders'
 
 describe('liquidity ladder', () => {
-  it('builds inverse buy and sell ladders for both outcome tokens', () => {
+  it('submits only buys and previews their complementary asks', () => {
     const orders = buildLiquidityLadder({
       centerPriceCents: 60,
       levelsPerSide: 2,
       priceStepCents: 2,
-      sharesPerOrder: 5,
+      budgetUsdc: 9.4,
     })
 
     expect(orders).toEqual([
-      { outcomeIndex: 0, side: 'buy', priceCents: 58, shares: 5 },
-      { outcomeIndex: 0, side: 'buy', priceCents: 56, shares: 5 },
-      { outcomeIndex: 0, side: 'sell', priceCents: 62, shares: 5 },
-      { outcomeIndex: 0, side: 'sell', priceCents: 64, shares: 5 },
-      { outcomeIndex: 1, side: 'buy', priceCents: 38, shares: 5 },
-      { outcomeIndex: 1, side: 'buy', priceCents: 36, shares: 5 },
-      { outcomeIndex: 1, side: 'sell', priceCents: 42, shares: 5 },
-      { outcomeIndex: 1, side: 'sell', priceCents: 44, shares: 5 },
+      { outcomeIndex: 0, priceCents: 58, shares: 5 },
+      { outcomeIndex: 0, priceCents: 56, shares: 5 },
+      { outcomeIndex: 1, priceCents: 38, shares: 5 },
+      { outcomeIndex: 1, priceCents: 36, shares: 5 },
     ])
+    expect(getLiquidityLadderPreview(orders, 0)).toEqual([
+      { side: 'buy', priceCents: 58, shares: 5 },
+      { side: 'buy', priceCents: 56, shares: 5 },
+      { side: 'sell', priceCents: 62, shares: 5 },
+      { side: 'sell', priceCents: 64, shares: 5 },
+    ])
+    expect(getLiquidityLadderPreview(orders, 1)).toEqual([
+      { side: 'sell', priceCents: 42, shares: 5 },
+      { side: 'sell', priceCents: 44, shares: 5 },
+      { side: 'buy', priceCents: 38, shares: 5 },
+      { side: 'buy', priceCents: 36, shares: 5 },
+    ])
+    expect(getLiquidityLadderRequiredBalance(orders)).toBe(9.588)
   })
 
-  it('deduplicates prices when a ladder reaches a one-cent market edge', () => {
+  it('deduplicates one-cent bids and their mirrored asks at market edges', () => {
     const orders = buildLiquidityLadder({
       centerPriceCents: 1,
       levelsPerSide: 3,
       priceStepCents: 1,
-      sharesPerOrder: 2,
+      budgetUsdc: 5.84,
     })
 
     expect(orders).toEqual([
-      { outcomeIndex: 0, side: 'buy', priceCents: 1, shares: 2 },
-      { outcomeIndex: 0, side: 'sell', priceCents: 2, shares: 2 },
-      { outcomeIndex: 0, side: 'sell', priceCents: 3, shares: 2 },
-      { outcomeIndex: 0, side: 'sell', priceCents: 4, shares: 2 },
-      { outcomeIndex: 1, side: 'buy', priceCents: 98, shares: 2 },
-      { outcomeIndex: 1, side: 'buy', priceCents: 97, shares: 2 },
-      { outcomeIndex: 1, side: 'buy', priceCents: 96, shares: 2 },
-      { outcomeIndex: 1, side: 'sell', priceCents: 99, shares: 2 },
+      { outcomeIndex: 0, priceCents: 1, shares: 2 },
+      { outcomeIndex: 1, priceCents: 98, shares: 2 },
+      { outcomeIndex: 1, priceCents: 97, shares: 2 },
+      { outcomeIndex: 1, priceCents: 96, shares: 2 },
     ])
-    expect(getLiquidityLadderRequirements(orders)).toMatchObject({
-      bidCost: 5.9568,
-      splitShares: 6,
-      signatureCount: 9,
-    })
+    expect(getLiquidityLadderPreview(orders, 1).filter((order) => order.side === 'sell')).toEqual([
+      { side: 'sell', priceCents: 99, shares: 2 },
+    ])
+    expect(getLiquidityLadderRequiredBalance(orders)).toBe(5.9568)
   })
 
-  it('caps each side so the order batch remains under the API limit', () => {
+  it('caps the number of physical orders at the API batch limit', () => {
     const orders = buildLiquidityLadder({
       centerPriceCents: 50,
       levelsPerSide: 99,
       priceStepCents: 1,
-      sharesPerOrder: 1,
+      budgetUsdc: 1000,
     })
 
-    expect(MAX_LIQUIDITY_LADDER_LEVELS).toBe(Math.floor(MAX_ORDER_SUBMISSION_ORDERS / 4))
-    expect(orders).toHaveLength(MAX_LIQUIDITY_LADDER_LEVELS * 4)
-    expect(getLiquidityLadderRequirements(orders)).toMatchObject({
-      bidCost: 6.5688,
-      splitShares: 7,
-      signatureCount: 29,
-    })
+    expect(MAX_LIQUIDITY_LADDER_LEVELS).toBe(Math.floor(MAX_ORDER_SUBMISSION_ORDERS / 2))
+    expect(orders).toHaveLength(MAX_LIQUIDITY_LADDER_LEVELS * 2)
+    expect(orders.length).toBeLessThanOrEqual(MAX_ORDER_SUBMISSION_ORDERS)
   })
 
   it.each([
@@ -83,10 +85,36 @@ describe('liquidity ladder', () => {
         centerPriceCents: 50,
         levelsPerSide: 3,
         priceStepCents: 2,
-        sharesPerOrder: 5,
+        budgetUsdc: 100,
         ...invalidInput,
       }),
     ).toEqual([])
+  })
+
+  it('rounds shares down and keeps the buy orders within the budget', () => {
+    const orders = buildLiquidityLadder({
+      centerPriceCents: 50,
+      levelsPerSide: 5,
+      priceStepCents: 1,
+      budgetUsdc: 1000,
+    })
+
+    expect(orders).toHaveLength(10)
+    expect(orders.every((order) => order.shares === 212.76)).toBe(true)
+    const makerAmount = orders.reduce(
+      (total, order) =>
+        total +
+        calculateOrderAmounts({
+          side: ORDER_SIDE.BUY,
+          orderType: ORDER_TYPE.LIMIT,
+          amount: '',
+          limitPrice: String(order.priceCents),
+          limitShares: String(order.shares),
+        }).makerAmount,
+      0n,
+    )
+    expect(makerAmount).toBe(999_972_000n)
+    expect(makerAmount <= 1_000_000_000n).toBe(true)
   })
 
   it('only enables provisioning while a binary market can accept orders', () => {

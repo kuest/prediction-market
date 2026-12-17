@@ -430,12 +430,9 @@ export function useAdminCreateEventForm({
   const lastPreSignChecksFingerprintRef = useRef<string | null>(null)
   const lastPreSignChecksCompletedRef = useRef(false)
   const lastPreSignChecksResultRef = useRef(false)
-  const skipNextSignatureResetRef = useRef(false)
+  const [skipNextSignatureReset, setSkipNextSignatureReset] = useState(false)
   const pendingResumeKeyRef = useRef<string | null>(null)
-  const contentCheckResetFingerprintRef = useRef<string | null>(null)
-  const signatureResetFingerprintRef = useRef<string | null>(null)
   const signatureStorageFingerprintRef = useRef<string | null>(null)
-  const preSignChecksAutoFingerprintRef = useRef<string | null>(null)
   const serverDraftSyncDepsRef = useRef<{
     creationMode: EventCreationMode
     initialRecurrenceInterval: string
@@ -916,26 +913,16 @@ export function useAdminCreateEventForm({
     ],
   )
 
-  useEffect(
-    function resetContentChecksWhenPayloadChanges() {
-      if (contentCheckResetFingerprintRef.current === null) {
-        contentCheckResetFingerprintRef.current = contentCheckResetFingerprint
-        return
-      }
-      if (contentCheckResetFingerprintRef.current === contentCheckResetFingerprint) {
-        return
-      }
-
-      contentCheckResetFingerprintRef.current = contentCheckResetFingerprint
-      setContentCheckState('idle')
-      setContentCheckIssues([])
-      setContentCheckWarnings([])
-      setBypassedIssueKeys([])
-      setContentCheckError('')
-      setContentCheckProgressLine('')
-    },
-    [contentCheckResetFingerprint],
-  )
+  const [previousContentCheckFingerprint, setPreviousContentCheckFingerprint] = useState(contentCheckResetFingerprint)
+  if (previousContentCheckFingerprint !== contentCheckResetFingerprint) {
+    setPreviousContentCheckFingerprint(contentCheckResetFingerprint)
+    setContentCheckState('idle')
+    setContentCheckIssues([])
+    setContentCheckWarnings([])
+    setBypassedIssueKeys([])
+    setContentCheckError('')
+    setContentCheckProgressLine('')
+  }
 
   const signatureResetFingerprint = useMemo(
     () =>
@@ -949,22 +936,12 @@ export function useAdminCreateEventForm({
     [eoaAddress, eventImageFile, optionImageFiles, form, targetChainId],
   )
 
-  useEffect(
-    function resetSignatureFlowWhenPayloadChanges() {
-      if (signatureResetFingerprintRef.current === null) {
-        signatureResetFingerprintRef.current = signatureResetFingerprint
-        return
-      }
-      if (signatureResetFingerprintRef.current === signatureResetFingerprint) {
-        return
-      }
-
-      signatureResetFingerprintRef.current = signatureResetFingerprint
-      if (skipNextSignatureResetRef.current) {
-        skipNextSignatureResetRef.current = false
-        return
-      }
-
+  const [previousSignatureFingerprint, setPreviousSignatureFingerprint] = useState(signatureResetFingerprint)
+  if (previousSignatureFingerprint !== signatureResetFingerprint) {
+    setPreviousSignatureFingerprint(signatureResetFingerprint)
+    if (skipNextSignatureReset) {
+      setSkipNextSignatureReset(false)
+    } else {
       setIsSigningAuth(false)
       setIsPreparingSignaturePlan(false)
       setIsExecutingSignatures(false)
@@ -974,9 +951,8 @@ export function useAdminCreateEventForm({
       setSignatureTxs([])
       setSignatureFlowDone(false)
       setSignatureFlowError('')
-    },
-    [setAuthChallengeExpiresAtMs, signatureResetFingerprint],
-  )
+    }
+  }
 
   const preSignChecksAutoFingerprint = useMemo(
     () =>
@@ -1014,66 +990,38 @@ export function useAdminCreateEventForm({
     ],
   )
 
-  useEffect(
-    function syncExpandedPreSignChecks() {
-      if (preSignChecksAutoFingerprintRef.current === null) {
-        preSignChecksAutoFingerprintRef.current = preSignChecksAutoFingerprint
-        return
+  const [previousPreSignChecksFingerprint, setPreviousPreSignChecksFingerprint] = useState(preSignChecksAutoFingerprint)
+  if (previousPreSignChecksFingerprint !== preSignChecksAutoFingerprint) {
+    setPreviousPreSignChecksFingerprint(preSignChecksAutoFingerprint)
+    setExpandedPreSignChecks((previous) => {
+      const next = { ...previous }
+      let changed = false
+
+      function apply(key: PreSignCheckKey, hasIssue: boolean, resolved: boolean) {
+        let desired = previous[key]
+        if (hasIssue) {
+          desired = true
+        } else if (resolved) {
+          desired = false
+        }
+
+        if (desired !== previous[key]) {
+          next[key] = desired
+          changed = true
+        }
       }
-      if (preSignChecksAutoFingerprintRef.current === preSignChecksAutoFingerprint) {
-        return
-      }
 
-      preSignChecksAutoFingerprintRef.current = preSignChecksAutoFingerprint
-      queueMicrotask(() => {
-        setExpandedPreSignChecks((previous) => {
-          const next = { ...previous }
-          let changed = false
+      apply('funding', fundingHasIssue, fundingCheckState === 'ok')
+      apply('nativeGas', nativeGasHasIssue, nativeGasCheckState === 'ok')
+      apply('allowedCreator', allowedCreatorHasIssue, allowedCreatorCheckState === 'ok')
+      apply('proposerWhitelist', proposerWhitelistHasIssue, proposerWhitelistCheckState === 'ok')
+      apply('slug', slugHasIssue, slugValidationState === 'unique')
+      apply('openRouter', openRouterHasIssue, openRouterCheckState === 'ok')
+      apply('content', contentHasIssue, contentIndicatorState === 'ok')
 
-          function apply(key: PreSignCheckKey, hasIssue: boolean, resolved: boolean) {
-            let desired = previous[key]
-            if (hasIssue) {
-              desired = true
-            } else if (resolved) {
-              desired = false
-            }
-
-            if (desired !== previous[key]) {
-              next[key] = desired
-              changed = true
-            }
-          }
-
-          apply('funding', fundingHasIssue, fundingCheckState === 'ok')
-          apply('nativeGas', nativeGasHasIssue, nativeGasCheckState === 'ok')
-          apply('allowedCreator', allowedCreatorHasIssue, allowedCreatorCheckState === 'ok')
-          apply('proposerWhitelist', proposerWhitelistHasIssue, proposerWhitelistCheckState === 'ok')
-          apply('slug', slugHasIssue, slugValidationState === 'unique')
-          apply('openRouter', openRouterHasIssue, openRouterCheckState === 'ok')
-          apply('content', contentHasIssue, contentIndicatorState === 'ok')
-
-          return changed ? next : previous
-        })
-      })
-    },
-    [
-      allowedCreatorCheckState,
-      allowedCreatorHasIssue,
-      contentHasIssue,
-      contentIndicatorState,
-      fundingCheckState,
-      fundingHasIssue,
-      nativeGasCheckState,
-      nativeGasHasIssue,
-      openRouterCheckState,
-      openRouterHasIssue,
-      preSignChecksAutoFingerprint,
-      proposerWhitelistCheckState,
-      proposerWhitelistHasIssue,
-      slugHasIssue,
-      slugValidationState,
-    ],
-  )
+      return changed ? next : previous
+    })
+  }
 
   useEffect(
     function loadMainCategoriesOnMount() {
@@ -2609,7 +2557,7 @@ export function useAdminCreateEventForm({
     (input: { prepared: PrepareResponse; confirmedTxs: PrepareFinalizeRequestTx[]; errorMessage?: string | null }) => {
       const txs = buildSignatureExecutionTxs(input.prepared, input.confirmedTxs)
 
-      skipNextSignatureResetRef.current = true
+      setSkipNextSignatureReset(true)
       setTargetChainId(input.prepared.chainId)
       setPreparedSignaturePlan(input.prepared)
       setSignatureTxs(txs)
@@ -3327,7 +3275,7 @@ export function useAdminCreateEventForm({
       }
 
       if (input) {
-        skipNextSignatureResetRef.current = true
+        setSkipNextSignatureReset(true)
         setTargetChainId(activePreparedSignaturePlan.chainId)
         setPreparedSignaturePlan(activePreparedSignaturePlan)
         setSignatureTxs(activeSignatureTxs)
@@ -3737,7 +3685,7 @@ export function useAdminCreateEventForm({
   const resetCreateEventFlow = useCallback(() => {
     const nextSlugSeed = Math.floor(Date.now() / 1000).toString()
 
-    skipNextSignatureResetRef.current = true
+    setSkipNextSignatureReset(true)
     pendingResumeKeyRef.current = null
     lastPreSignChecksFingerprintRef.current = null
     lastPreSignChecksCompletedRef.current = false
@@ -3835,7 +3783,7 @@ export function useAdminCreateEventForm({
       Boolean(authChallengeExpiresAtMs)
 
     if (preserveSignatureState) {
-      skipNextSignatureResetRef.current = true
+      setSkipNextSignatureReset(true)
     }
 
     pendingResumeKeyRef.current = null
