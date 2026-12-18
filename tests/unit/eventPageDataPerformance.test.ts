@@ -59,7 +59,7 @@ describe('event page first-load data', () => {
     expect(result?.event).toBe(archived)
     expect(result?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
     expect(mocks.series).not.toHaveBeenCalled()
-    expect(mocks.chart).toHaveBeenCalledWith('btc-5m')
+    expect(mocks.chart).toHaveBeenCalledWith('btc-5m', true)
     expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
     expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 300, revalidate: 604_800, expire: 2_592_000 })
   })

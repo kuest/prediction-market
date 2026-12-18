@@ -514,7 +514,13 @@ export default function EventSeriesPills({
                   return (
                     <DropdownMenuLinkItem
                       key={event.id}
-                      render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                      render={
+                        <Link
+                          href={resolveEventPagePath(event)}
+                          prefetch={false}
+                          className="flex w-full items-center gap-2"
+                        />
+                      }
                       className="cursor-pointer rounded-md py-1.5 text-xs"
                     >
                       <GavelIcon className="size-3.5 shrink-0 text-foreground" />
@@ -620,7 +626,13 @@ export default function EventSeriesPills({
                   return (
                     <DropdownMenuLinkItem
                       key={event.id}
-                      render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                      render={
+                        <Link
+                          href={resolveEventPagePath(event)}
+                          prefetch={false}
+                          className="flex w-full items-center gap-2"
+                        />
+                      }
                       className="cursor-pointer rounded-md py-1.5 text-xs"
                     >
                       <span className="shrink-0 font-semibold text-foreground tabular-nums">{etTimeLabel}</span>
@@ -693,7 +705,13 @@ export default function EventSeriesPills({
                 return (
                   <DropdownMenuLinkItem
                     key={event.id}
-                    render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                    render={
+                      <Link
+                        href={resolveEventPagePath(event)}
+                        prefetch={false}
+                        className="flex w-full items-center gap-2"
+                      />
+                    }
                     className="cursor-pointer py-1.5 text-xs font-medium"
                   >
                     <GavelIcon className="size-3.5 shrink-0 text-muted-foreground" />

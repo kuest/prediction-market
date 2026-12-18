@@ -172,11 +172,17 @@ describe('event repository first-load queries', () => {
     })
   })
 
-  it('keeps chart configuration independent of changes to the series navigation', async () => {
+  it.each([
+    [false, PUBLIC_EVENT_PAGE_CACHE_LIFE],
+    [true, RESOLVED_EVENT_PAGE_CACHE_LIFE],
+  ] as const)('keeps chart configuration independent of series navigation (final=%s)', async (isFinal, cacheLife) => {
     const config = { series_slug: 'btc-5m', provider: 'chainlink', window_seconds: 60, enabled: true }
     mocks.select.mockReturnValue(queryResult(Promise.resolve([config])))
 
-    expect(await EventRepository.getLiveChartConfigBySeriesSlug('btc-5m')).toEqual({ data: config, error: null })
+    expect(await EventRepository.getLiveChartConfigBySeriesSlug('btc-5m', isFinal)).toEqual({
+      data: config,
+      error: null,
+    })
     expect(mocks.select).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: event_live_chart_configs.provider,
@@ -184,7 +190,7 @@ describe('event repository first-load queries', () => {
       }),
     )
     expect(mocks.select.mock.calls[0]?.[0]).not.toHaveProperty('event_type')
-    expect(mocks.cacheLife).toHaveBeenCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+    expect(mocks.cacheLife).toHaveBeenCalledWith(cacheLife)
     expect(mocks.cacheTag).not.toHaveBeenCalled()
   })
 

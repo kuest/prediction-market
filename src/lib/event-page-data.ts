@@ -65,7 +65,7 @@ async function loadEventSeriesData(
     includeNavigation
       ? EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
       : Promise.resolve({ data: [], error: null }),
-    EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug),
+    EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug, !includeNavigation),
   ])
 
   const seriesError =

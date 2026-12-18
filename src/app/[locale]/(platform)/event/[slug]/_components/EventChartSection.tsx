@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import dynamic from 'next/dynamic'
+import { useMemo } from 'react'
 
 import type { Event, EventLiveChartConfig, EventSeriesEntry } from '@/types'
 
@@ -54,7 +55,16 @@ export default function EventChartSection({
     staleTime: 60_000,
     retry: false,
   })
-  const navigationEvents = navigation.data ?? seriesEvents
+  const navigationEvents = useMemo(() => {
+    if (!navigation.data) {
+      return seriesEvents
+    }
+    const currentEvent = seriesEvents.find((entry) => entry.slug === event.slug)
+    if (currentEvent && !navigation.data.some((entry) => entry.slug === currentEvent.slug)) {
+      return [currentEvent, ...navigation.data]
+    }
+    return navigation.data
+  }, [event.slug, navigation.data, seriesEvents])
 
   if (showLiveChart) {
     return (
