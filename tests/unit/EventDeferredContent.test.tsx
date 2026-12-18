@@ -1,10 +1,12 @@
 import type { ComponentType, ReactNode } from 'react'
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, mock } from 'bun:test'
+import { describe, expect, it, jest, mock } from 'bun:test'
 import { lazy, Suspense } from 'react'
 
 import type { Event, Market } from '@/types'
+
+import { useFakeTimers, useRealTimers } from '../bun-test-helpers'
 
 function createDialog(name: string) {
   return function Dialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -210,6 +212,55 @@ describe('event deferred content', () => {
   it('loads the liquidity wrapper on first open and leaves it mounted when closed', async () => {
     render(<EventOrderBook market={market} outcome={market.outcomes[0]} summaries={{}} eventSlug={event.slug} />)
     await verifyDialogWrapperLifecycle('liquidity', 'Provide liquidity')
+  })
+
+  it('drops removed orders immediately but holds both sides at their previous height for ten seconds', () => {
+    useFakeTimers()
+    try {
+      const outcome = market.outcomes[0]
+      const bid = { price: '0.40', size: '10' }
+      const ask = { price: '0.60', size: '10' }
+      const { container, rerender, unmount } = render(
+        <EventOrderBook
+          market={market}
+          outcome={outcome}
+          summaries={{
+            'yes-token': {
+              asks: [ask, { price: '0.70', size: '10' }],
+              bids: [bid, { price: '0.30', size: '10' }],
+            },
+          }}
+          eventSlug={event.slug}
+        />,
+      )
+      function spacers() {
+        return container.querySelectorAll('div[aria-hidden="true"][style*="height: 36px"]')
+      }
+      expect(spacers()).toHaveLength(0)
+      expect(screen.getByText('70¢')).toBeInTheDocument()
+
+      rerender(
+        <EventOrderBook
+          market={market}
+          outcome={outcome}
+          summaries={{ 'yes-token': { asks: [ask], bids: [bid] } }}
+          eventSlug={event.slug}
+        />,
+      )
+      expect(screen.queryByText('70¢')).not.toBeInTheDocument()
+      expect(spacers()).toHaveLength(2)
+      act(() => {
+        jest.advanceTimersByTime(9_999)
+      })
+      expect(spacers()).toHaveLength(2)
+      act(() => {
+        jest.advanceTimersByTime(1)
+      })
+      expect(spacers()).toHaveLength(0)
+      unmount()
+    } finally {
+      useRealTimers()
+    }
   })
 
   it('loads the chart export wrapper on first open and leaves it mounted when closed', async () => {

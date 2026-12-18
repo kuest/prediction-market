@@ -59,7 +59,7 @@ export { useOrderBookSummaries }
 const orderBookHeaderLabelClass =
   'inline-flex -translate-y-px whitespace-nowrap text-[10px] leading-3 tracking-normal sm:text-xs sm:tracking-wide'
 const orderBookHeaderClass = 'py-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase'
-const ROW_SHRINK_DELAY_MS = 3_000
+const ROW_SHRINK_DELAY_MS = 10_000
 
 function useHeldRowCount(count: number, tokenId: string | undefined) {
   const [held, setHeld] = useState({ count, tokenId })
