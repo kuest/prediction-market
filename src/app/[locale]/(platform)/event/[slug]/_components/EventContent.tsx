@@ -19,6 +19,7 @@ import {
   resolveEventResolvedOutcomeIndex,
   toResolutionTimelineOutcome,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventResolvedOutcome'
+import { shouldUseLiveSeriesChart } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventLiveSeriesChartEligibility'
 import { shouldDisplayResolutionTimeline } from '@/app/[locale]/(platform)/event/[slug]/_utils/resolution-timeline-builder'
 import { cn } from '@/lib/utils'
 
@@ -88,7 +89,11 @@ export default function EventContent({
           <div className="grid gap-6">
             <EventMarketsSection event={event} liveChartConfig={liveChartConfig} />
             <EventMarketContextSlot enabled={marketContextEnabled} event={event} />
-            <EventRules event={event} initialMarketConditionId={initialMarket?.condition_id} />
+            <EventRules
+              event={event}
+              initialMarketConditionId={initialMarket?.condition_id}
+              showLiveChartNotice={shouldUseLiveSeriesChart(event, liveChartConfig)}
+            />
             {event.total_markets_count === 1 && singleMarket && shouldDisplayResolutionTimeline(singleMarket) && (
               <div className="rounded-xl border bg-background p-4">
                 <ResolutionTimelinePanel

@@ -96,6 +96,22 @@ describe('eventRules', () => {
     useOrder.getState().reset()
   })
 
+  it('shows the chart notice after the source on mobile and spans both columns on desktop', () => {
+    const event = createEvent()
+    event.markets[0]!.resolution_source_url = 'https://example.com/prices'
+    const { rerender } = render(<EventRules event={event} mode="inline" />)
+
+    expect(screen.queryByText(/Chart prices may lag/)).not.toBeInTheDocument()
+    rerender(<EventRules event={event} mode="inline" showLiveChartNotice />)
+
+    const notice = screen.getByText(/Chart prices may lag/)
+    const cards = notice.parentElement?.parentElement
+    expect(cards?.children[0]).toHaveTextContent('Resolution Source')
+    expect(cards?.children[1]).toContainElement(notice)
+    expect(cards?.children[2]).toHaveTextContent('Resolver')
+    expect(notice.parentElement).toHaveClass('sm:order-last', 'sm:col-span-2')
+  })
+
   it('uses clarifications from a selected sports market outside the hero rules event', () => {
     function createMarket(conditionId: string, content: string): Event['markets'][number] {
       return {
