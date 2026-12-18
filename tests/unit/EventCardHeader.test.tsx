@@ -1,6 +1,6 @@
 import type { AnchorHTMLAttributes } from 'react'
 
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, mock } from 'bun:test'
 
 import EventCardHeader from '@/app/[locale]/(platform)/(home)/_components/EventCardHeader'
@@ -10,9 +10,14 @@ void mock.module('next-intl', () => ({
 }))
 
 void mock.module('@/i18n/navigation', () => ({
-  Link: function MockLink({ children, href, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+  Link: function MockLink({
+    children,
+    href,
+    prefetch,
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; prefetch?: boolean | 'auto' }) {
     return (
-      <a href={href} {...props}>
+      <a href={href} data-prefetch={String(prefetch)} {...props}>
         {children}
       </a>
     )
@@ -49,6 +54,16 @@ describe('eventCardHeader', () => {
     )
 
     expect(screen.getByRole('heading', { name: EVENT.title })).toHaveClass('line-clamp-2')
+  })
+
+  it.each([fireEvent.mouseEnter, fireEvent.focus])('starts prefetching only after navigation intent', (showIntent) => {
+    render(
+      <EventCardHeader event={EVENT} title={EVENT.title} isSingleMarket={false} roundedPrimaryDisplayChance={null} />,
+    )
+    const link = screen.getByRole('link', { name: EVENT.title })
+    expect(link).toHaveAttribute('data-prefetch', 'false')
+    showIntent(link)
+    expect(link).toHaveAttribute('data-prefetch', 'true')
   })
 
   it('hides the chance block for single-market cards without quotes or trades', () => {

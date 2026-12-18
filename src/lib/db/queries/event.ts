@@ -72,7 +72,7 @@ import {
 } from '@/lib/db/schema/events/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import {
   buildRelatedEventPrimaryOutcomes,
   selectCryptoRelatedEventCandidates,
@@ -1999,10 +1999,12 @@ async function getCachedSeriesEventsBySeriesSlug(seriesSlug: string): Promise<Ev
   return data
 }
 
-async function getCachedLiveChartConfigBySeriesSlug(seriesSlug: string): Promise<EventLiveChartConfig | null> {
+async function getCachedLiveChartConfigBySeriesSlug(
+  seriesSlug: string,
+  isFinalEvent: boolean,
+): Promise<EventLiveChartConfig | null> {
   'use cache'
-  cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-  cacheTag(cacheTags.seriesEvents(seriesSlug))
+  cacheLife(isFinalEvent ? RESOLVED_EVENT_PAGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE)
 
   const normalizedSeriesSlug = seriesSlug.trim()
 
@@ -4381,9 +4383,12 @@ export const EventRepository = {
     }))
   },
 
-  async getLiveChartConfigBySeriesSlug(seriesSlug: string): Promise<QueryResult<EventLiveChartConfig | null>> {
+  async getLiveChartConfigBySeriesSlug(
+    seriesSlug: string,
+    isFinalEvent = false,
+  ): Promise<QueryResult<EventLiveChartConfig | null>> {
     return runQuery(async () => ({
-      data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim()),
+      data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent),
       error: null,
     }))
   },

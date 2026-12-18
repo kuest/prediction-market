@@ -31,10 +31,9 @@ describe('event page cache tags', () => {
     const cachedFunction = source.slice(functionStart, functionEnd)
 
     expect(cachedFunction).toContain("'use cache'")
-    expect(cachedFunction).toContain('cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)')
+    expect(cachedFunction).toContain('cacheLife(getEventPageCacheLife(eventPageData?.event.status))')
     expect(cachedFunction).toContain('cacheTag(cacheTags.event(slug))')
-    expect(cachedFunction).toContain("eventPageData.event.series_slug?.trim() ?? ''")
-    expect(cachedFunction).toContain('cacheTag(cacheTags.seriesEvents(')
+    expect(cachedFunction).not.toContain('cacheTag(cacheTags.seriesEvents(')
   })
 
   it('uses the event page cache lifetime for cached public event data', () => {
@@ -46,8 +45,8 @@ describe('event page cache tags', () => {
     expect(functionStart).toBeGreaterThanOrEqual(0)
     expect(functionEnd).toBeGreaterThan(functionStart)
     expect(cachedFunction).toContain("'use cache'")
-    expect(cachedFunction).toContain('cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)')
+    expect(cachedFunction).toContain('cacheLife(getEventPageCacheLife(rawEvent.status))')
     expect(cachedFunction).toContain('cacheTag(cacheTags.event(eventSlug))')
-    expect(cachedFunction).toContain('cacheTag(cacheTags.seriesEvents(seriesSlug))')
+    expect(cachedFunction).not.toContain('cacheTag(cacheTags.seriesEvents(')
   })
 })

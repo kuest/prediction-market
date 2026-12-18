@@ -7,7 +7,6 @@ import { hoisted } from '../bun-test-helpers'
 const mocks = hoisted(() => ({
   cacheLife: mock(),
   cacheTag: mock(),
-  route: mock(),
   event: mock(),
   series: mock(),
   chart: mock(),
@@ -18,7 +17,6 @@ const mocks = hoisted(() => ({
 void mock.module('next/cache', () => ({ cacheLife: mocks.cacheLife, cacheTag: mocks.cacheTag }))
 void mock.module('@/lib/db/queries/event', () => ({
   EventRepository: {
-    getEventRouteBySlug: mocks.route,
     getEventBySlug: mocks.event,
     getSeriesEventsBySeriesSlug: mocks.series,
     getLiveChartConfigBySeriesSlug: mocks.chart,
@@ -45,7 +43,6 @@ const event = {
 describe('event page first-load data', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((fn) => fn.mockReset())
-    mocks.route.mockResolvedValue({ data: { slug: event.slug, series_slug: event.series_slug }, error: null })
     mocks.event.mockResolvedValue({ data: event, error: null })
     mocks.series.mockResolvedValue({ data: [], error: null })
     mocks.chart.mockResolvedValue({ data: null, error: null })
@@ -53,26 +50,21 @@ describe('event page first-load data', () => {
     mocks.sportsGroup.mockImplementation(async (sourceEvent: Event) => sourceEvent)
   })
 
-  it('starts series and chart queries while the first event price hydration is pending', async () => {
-    const pendingEvent = Promise.withResolvers<{ data: Event; error: null }>()
-    mocks.event.mockReturnValue(pendingEvent.promise)
-    const pending = loadEventPagePublicContentData(event.slug, 'en')
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(mocks.series).toHaveBeenCalledWith('btc-5m')
-      expect(mocks.chart).toHaveBeenCalledWith('btc-5m')
-    } finally {
-      pendingEvent.resolve({ data: event, error: null })
-    }
+  it.each(['resolved', 'archived'] as const)('keeps %s pages independent of the shared series list', async (status) => {
+    const archived = { ...event, status }
+    mocks.event.mockResolvedValue({ data: archived, error: null })
 
-    const result = await pending
-    expect(result?.event).toBe(event)
-    expect(result?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
-    expect(result?.marketContextEnabled).toBe(true)
+    const result = await loadEventPagePublicContentData(event.slug, 'en')
+
+    expect(result?.event).toBe(archived)
+    expect(result?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
+    expect(mocks.series).not.toHaveBeenCalled()
+    expect(mocks.chart).toHaveBeenCalledWith('btc-5m', true)
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
+    expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 300, revalidate: 604_800, expire: 2_592_000 })
   })
 
-  it('retries series loading from the actual event when lightweight route lookup fails', async () => {
-    mocks.route.mockResolvedValue({ data: null, error: 'Temporary route lookup failure' })
+  it('loads active navigation and chart data together', async () => {
     const config = { series_slug: 'btc-5m', enabled: true }
     mocks.chart.mockResolvedValue({ data: config, error: null })
 
@@ -84,16 +76,16 @@ describe('event page first-load data', () => {
     expect(result?.seriesEvents[0]?.slug).toBe(event.slug)
   })
 
-  it('uses the grouped event series when it differs from the initial route', async () => {
+  it('loads only the grouped event series when it differs from the underlying event', async () => {
     mocks.sportsGroup.mockResolvedValue({ ...event, series_slug: 'group-series' })
     mocks.chart.mockImplementation(async (seriesSlug: string) => ({ data: { series_slug: seriesSlug }, error: null }))
 
     const result = await loadEventPagePublicContentData(event.slug, 'en')
 
-    expect(mocks.series).toHaveBeenCalledWith('btc-5m')
+    expect(mocks.series).toHaveBeenCalledTimes(1)
     expect(mocks.series).toHaveBeenCalledWith('group-series')
     expect(result?.liveChartConfig).toEqual({ series_slug: 'group-series' })
-    expect(mocks.cacheTag).toHaveBeenCalledWith('series-events:group-series')
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
   })
 
   it('keeps the current event while trimming large resolved history from initial HTML', async () => {

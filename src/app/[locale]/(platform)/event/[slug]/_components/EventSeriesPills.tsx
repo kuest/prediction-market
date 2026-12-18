@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react'
 
 import type { EventSeriesEntry } from '@/types'
 
+import IntentPrefetchLink from '@/app/[locale]/(platform)/_components/IntentPrefetchLink'
 import {
   isShortLiveSeriesCadence,
   resolveLiveSeriesCountdown,
@@ -446,7 +447,7 @@ export default function EventSeriesPills({
                               render={
                                 <Link
                                   href={resolveEventPagePath(event)}
-                                  prefetch={hoveredPastBadgeId === event.id ? 'auto' : false}
+                                  prefetch={false}
                                   aria-label={resultLabel}
                                   className={cn(
                                     `inline-flex size-4 items-center justify-center rounded-full transition-transform duration-150`,
@@ -514,7 +515,13 @@ export default function EventSeriesPills({
                   return (
                     <DropdownMenuLinkItem
                       key={event.id}
-                      render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                      render={
+                        <Link
+                          href={resolveEventPagePath(event)}
+                          prefetch={false}
+                          className="flex w-full items-center gap-2"
+                        />
+                      }
                       className="cursor-pointer rounded-md py-1.5 text-xs"
                     >
                       <GavelIcon className="size-3.5 shrink-0 text-foreground" />
@@ -557,9 +564,9 @@ export default function EventSeriesPills({
                 <HoverCard key={event.id}>
                   <HoverCardTrigger
                     render={
-                      <Link
+                      <IntentPrefetchLink
                         href={resolveEventPagePath(event)}
-                        prefetch={isCurrentEvent ? false : 'auto'}
+                        intentOnly
                         className={cn(
                           `inline-flex h-[34px] cursor-pointer items-center rounded-full px-3 text-xs leading-none font-semibold transition-colors`,
                           isCurrentEvent
@@ -580,7 +587,7 @@ export default function EventSeriesPills({
                           </span>
                         )}
                         <span>{pillLabel}</span>
-                      </Link>
+                      </IntentPrefetchLink>
                     }
                   />
                   <SeriesEventCountdownHoverCardContent
@@ -620,7 +627,13 @@ export default function EventSeriesPills({
                   return (
                     <DropdownMenuLinkItem
                       key={event.id}
-                      render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                      render={
+                        <Link
+                          href={resolveEventPagePath(event)}
+                          prefetch={false}
+                          className="flex w-full items-center gap-2"
+                        />
+                      }
                       className="cursor-pointer rounded-md py-1.5 text-xs"
                     >
                       <span className="shrink-0 font-semibold text-foreground tabular-nums">{etTimeLabel}</span>
@@ -693,7 +706,13 @@ export default function EventSeriesPills({
                 return (
                   <DropdownMenuLinkItem
                     key={event.id}
-                    render={<Link href={resolveEventPagePath(event)} className="flex w-full items-center gap-2" />}
+                    render={
+                      <Link
+                        href={resolveEventPagePath(event)}
+                        prefetch={false}
+                        className="flex w-full items-center gap-2"
+                      />
+                    }
                     className="cursor-pointer py-1.5 text-xs font-medium"
                   >
                     <GavelIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -721,10 +740,10 @@ export default function EventSeriesPills({
           unresolvedEvents.map((event) => {
             const isCurrent = event.slug === currentEventSlug
             return (
-              <Link
+              <IntentPrefetchLink
                 key={event.id}
                 href={resolveEventPagePath(event)}
-                prefetch={isCurrent ? false : 'auto'}
+                intentOnly
                 className={cn(
                   `inline-flex h-8 items-center rounded-full px-3 text-xs leading-none font-semibold transition-colors`,
                   isCurrent
@@ -733,7 +752,7 @@ export default function EventSeriesPills({
                 )}
               >
                 {eventLabel(event)}
-              </Link>
+              </IntentPrefetchLink>
             )
           })}
       </div>

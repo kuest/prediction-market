@@ -67,7 +67,7 @@ export default function EventCardHeader({
 
   return (
     <div className="mb-3 flex items-start justify-between">
-      <IntentPrefetchLink href={eventHref} className="flex flex-1 items-center gap-2 pr-2">
+      <IntentPrefetchLink intentOnly href={eventHref} className="flex flex-1 items-center gap-2 pr-2">
         <div className="flex size-10 shrink-0 items-center justify-center self-start rounded-sm">
           <EventIconImage
             src={event.icon_url}

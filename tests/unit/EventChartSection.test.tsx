@@ -1,5 +1,6 @@
-import { act, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render as renderWithProviders, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 
 import type { Event } from '@/types'
 
@@ -30,6 +31,13 @@ const { useOrder } = await import('@/stores/useOrder')
 const event = { id: 'event', total_markets_count: 2, markets: [], tags: [] } as unknown as Event
 const singleEvent = { ...event, id: 'single-event', total_markets_count: 1 }
 
+function render(ui: React.ReactElement) {
+  const queryClient = new QueryClient()
+  return renderWithProviders(ui, {
+    wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+  })
+}
+
 describe('event chart section', () => {
   beforeEach(() => {
     mocks.isMobile = false
@@ -40,6 +48,31 @@ describe('event chart section', () => {
 
   afterEach(() => {
     act(() => useOrder.getState().reset())
+  })
+
+  it('loads current navigation separately from a resolved event page', async () => {
+    const next = { id: 'next', slug: 'next', status: 'active' }
+    const closed = { ...singleEvent, slug: 'closed', status: 'resolved', series_slug: 'btc' } as Event
+    const current = {
+      id: closed.id,
+      slug: closed.slug,
+      status: closed.status,
+      end_date: null,
+      resolved_at: null,
+      created_at: '',
+      resolved_direction: null,
+    } as const
+    const fetchNavigation = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([next]))
+    try {
+      render(<EventChartSection event={closed} seriesEvents={[current]} />)
+      await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([current, next]))
+      expect(fetchNavigation).toHaveBeenCalledWith(
+        '/api/events/series?eventSlug=closed&view=navigation',
+        expect.anything(),
+      )
+    } finally {
+      fetchNavigation.mockRestore()
+    }
   })
 
   it('shows compact metadata and the watermark immediately for events without an overview chart', () => {

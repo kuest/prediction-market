@@ -6,10 +6,11 @@ import { useState } from 'react'
 
 import { Link } from '@/i18n/navigation'
 
-type IntentPrefetchLinkProps = Omit<ComponentProps<typeof Link>, 'prefetch'>
+type IntentPrefetchLinkProps = Omit<ComponentProps<typeof Link>, 'prefetch'> & { intentOnly?: boolean }
 
 export default function IntentPrefetchLink({
   href,
+  intentOnly = false,
   onFocus,
   onMouseEnter,
   onTouchStart,
@@ -22,7 +23,7 @@ export default function IntentPrefetchLink({
     <Link
       {...props}
       href={href}
-      prefetch={intentHref === hrefKey ? true : 'auto'}
+      prefetch={intentHref === hrefKey ? true : intentOnly ? false : 'auto'}
       onFocus={(event) => {
         onFocus?.(event)
         if (!event.defaultPrevented) {

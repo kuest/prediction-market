@@ -26,6 +26,7 @@ const config: NextConfig = {
     ignoreBuildErrors: !!process.env.VERCEL_ENV,
   },
   experimental: {
+    turbopackFileSystemCacheForBuild: false,
     agentUpgrade: 'latest',
     exposeTestingApiInProductionBuild: instantNavigationTest,
     inlineCss: true,

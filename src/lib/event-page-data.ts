@@ -7,7 +7,7 @@ import type { Event, EventLiveChartConfig, EventSeriesEntry } from '@/types'
 import { loadMarketContextSettings } from '@/lib/ai/market-context-config'
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { getEventPageCacheLife, isFinalEventPageStatus } from '@/lib/event-page-cache'
 import { selectInitialSeriesEvents } from '@/lib/event-series-navigation'
 import { resolveSportsEventGroupPayload } from '@/lib/sports-event-group'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
@@ -55,14 +55,17 @@ export async function getEventRouteBySlug(eventSlug: string) {
 
 async function loadEventSeriesData(
   seriesSlug: string,
+  includeNavigation: boolean,
 ): Promise<Pick<EventPageContentData, 'seriesEvents' | 'liveChartConfig'>> {
   if (!seriesSlug) {
     return { seriesEvents: [], liveChartConfig: null }
   }
 
   const [seriesEventsResult, liveChartConfigResult] = await Promise.allSettled([
-    EventRepository.getSeriesEventsBySeriesSlug(seriesSlug),
-    EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug),
+    includeNavigation
+      ? EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
+      : Promise.resolve({ data: [], error: null }),
+    EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug, !includeNavigation),
   ])
 
   const seriesError =
@@ -92,41 +95,33 @@ export async function loadEventPagePublicContentData(
   locale: SupportedLocale,
 ): Promise<EventPageContentData | null> {
   'use cache'
-  cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
   cacheTag(cacheTags.event(eventSlug))
 
-  const seriesDataPromise = getEventRouteBySlug(eventSlug).then(async (route) => {
-    const seriesSlug = route?.series_slug?.trim() ?? ''
-    return {
-      seriesSlug,
-      ...(await loadEventSeriesData(seriesSlug)),
-    }
-  })
-
-  const [marketContextSettings, eventResult, initialSeriesData] = await Promise.all([
+  const [marketContextSettings, eventResult] = await Promise.all([
     loadMarketContextSettings(),
     EventRepository.getEventBySlug(eventSlug, '', locale),
-    seriesDataPromise,
   ])
 
   const marketContextEnabled = marketContextSettings.enabled && Boolean(marketContextSettings.apiKey)
 
   const { data: rawEvent, error } = eventResult
   if (error || !rawEvent) {
+    cacheLife(getEventPageCacheLife())
     return null
   }
 
+  cacheLife(getEventPageCacheLife(rawEvent.status))
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
   })
 
   const seriesSlug = event.series_slug?.trim() ?? ''
-  const seriesData =
-    initialSeriesData.seriesSlug === seriesSlug ? initialSeriesData : await loadEventSeriesData(seriesSlug)
-  let { seriesEvents } = seriesData
-  if (seriesSlug) {
-    cacheTag(cacheTags.seriesEvents(seriesSlug))
-  }
+  const includeNavigation = !isFinalEventPageStatus(rawEvent.status)
+  const { seriesEvents: initialSeriesEvents, liveChartConfig } = await loadEventSeriesData(
+    seriesSlug,
+    includeNavigation,
+  )
+  let seriesEvents = initialSeriesEvents
 
   if (seriesSlug && !seriesEvents.some((seriesEvent) => seriesEvent.slug === event.slug)) {
     seriesEvents = [
@@ -147,7 +142,7 @@ export async function loadEventPagePublicContentData(
     event,
     marketContextEnabled,
     seriesEvents: selectInitialSeriesEvents(seriesEvents, event.slug),
-    liveChartConfig: seriesData.liveChartConfig,
+    liveChartConfig,
   }
 }
 
