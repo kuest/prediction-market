@@ -10,6 +10,7 @@ interface ResponsiveTradingDialogProps {
   open: boolean
   title: ReactNode
   description?: ReactNode
+  compactTop?: boolean
   children: ReactNode
   onOpenChange: (open: boolean) => void
 }
@@ -18,6 +19,7 @@ export default function ResponsiveTradingDialog({
   open,
   title,
   description,
+  compactTop = false,
   children,
   onOpenChange,
 }: ResponsiveTradingDialogProps) {
@@ -41,7 +43,7 @@ export default function ResponsiveTradingDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md sm:p-8">
+      <DialogContent className={compactTop ? 'max-w-md pt-4 sm:p-8 sm:pt-4' : 'max-w-md sm:p-8'}>
         <div className="space-y-6">
           <DialogHeader className="space-y-3">
             <DialogTitle className="text-center text-2xl font-bold">{title}</DialogTitle>

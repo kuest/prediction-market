@@ -3,7 +3,7 @@
 import type { InfiniteData } from '@tanstack/react-query'
 
 import { useQueryClient } from '@tanstack/react-query'
-import { BotIcon, TriangleAlertIcon } from 'lucide-react'
+import { BotIcon, MinusIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react'
 import { useExtracted, useLocale } from 'next-intl'
 import { useMemo, useState } from 'react'
 import { useSignTypedData } from 'wagmi'
@@ -368,14 +368,30 @@ export default function EventProvideLiquidityDialog({
   }
 
   return (
-    <ResponsiveTradingDialog open={open} title={t('Provide initial liquidity')} onOpenChange={handleOpenChange}>
+    <ResponsiveTradingDialog
+      open={open}
+      title={t('Provide initial liquidity')}
+      onOpenChange={handleOpenChange}
+      compactTop
+    >
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
         <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-3">
           <LiquidityInput
             id="liquidity-budget"
             label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
             value={budget}
-            suffix="USDC"
+            prefix="$"
+            unit={t({ id: 'liquidityBudgetUnit', message: 'US dollars (USDC)' })}
+            onStep={(direction) =>
+              setBudget(
+                String(
+                  Math.min(
+                    MAX_AMOUNT_INPUT,
+                    Math.max(0, Math.round(((numericBudget || 0) + direction * 10) * 100) / 100),
+                  ),
+                ),
+              )
+            }
             disabled={isSubmitting}
             onChange={(value) => sanitizeDecimalDraft(value, setBudget)}
           />
@@ -393,6 +409,7 @@ export default function EventProvideLiquidityDialog({
             value={priceStepCents}
             maximum={25}
             suffix="¢"
+            unit={t({ id: 'liquidityPriceStepUnit', message: 'Cents' })}
             disabled={isSubmitting}
             onChange={setPriceStepCents}
           />
@@ -400,6 +417,14 @@ export default function EventProvideLiquidityDialog({
 
         <div className="space-y-2">
           <div className="text-xs font-semibold">{startingPriceLabel}</div>
+          <div className="flex justify-between gap-2 text-[11px] font-semibold">
+            <span className="truncate text-yes">
+              {primaryOutcomeLabel} {centerPriceCents}%
+            </span>
+            <span className="truncate text-right text-no">
+              {secondaryOutcomeLabel} {noPriceCents}%
+            </span>
+          </div>
           <Slider
             min={1}
             max={99}
@@ -421,20 +446,17 @@ export default function EventProvideLiquidityDialog({
                 )
               `,
             }}
+            trackChildren={
+              <span
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-1/2 h-3 w-px -translate-1/2 bg-white/90"
+              />
+            }
             onValueChange={setCenterPriceCents}
           />
-          <div className="grid grid-cols-3 text-[11px] font-semibold">
-            <span className="truncate text-yes">
-              {primaryOutcomeLabel} {centerPriceCents}¢
-            </span>
-            <span className="text-center text-muted-foreground">50¢</span>
-            <span className="truncate text-right text-no">
-              {secondaryOutcomeLabel} {noPriceCents}¢
-            </span>
-          </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2 border-t border-border/60 pt-4">
           <h3 className="text-xs font-semibold">
             {t('Order Book')}
             {' · '}
@@ -447,6 +469,7 @@ export default function EventProvideLiquidityDialog({
               orders={primaryOrders}
             />
             <SimulatedOrderBook
+              secondary
               outcomeLabel={secondaryOutcomeLabel}
               centerPriceCents={noPriceCents}
               orders={secondaryOrders}
@@ -503,7 +526,7 @@ export default function EventProvideLiquidityDialog({
             {t.rich({
               id: 'B5xQfU',
               message:
-                'For ongoing liquidity, use a <bot>market-making bot</bot>.<br></br>This tool is intended for seeding low-volume markets.',
+                'Use this tool to seed low-volume markets and a <bot>market-making bot</bot> for ongoing liquidity.',
               values: {
                 bot: (chunks) => (
                   <Link
@@ -513,7 +536,6 @@ export default function EventProvideLiquidityDialog({
                     {chunks}
                   </Link>
                 ),
-                br: () => <br />,
               },
             })}
           </p>
@@ -527,35 +549,75 @@ function LiquidityInput({
   id,
   label,
   value,
+  prefix,
   suffix,
+  unit,
   disabled,
   onChange,
+  onStep,
 }: {
   id: string
   label: string
   value: string
-  suffix: string
+  prefix?: string
+  suffix?: string
+  unit?: string
   disabled: boolean
   onChange: (value: string) => void
+  onStep: (direction: -1 | 1) => void
 }) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="text-xs font-semibold">
+    <div className="min-w-0 space-y-1.5">
+      <label id={id + '-label'} htmlFor={id} className="text-xs font-semibold">
         {label}
       </label>
-      <div className="relative">
-        <Input
-          id={id}
-          value={value}
-          inputMode="decimal"
+      <div className="flex h-11 items-center gap-0.5 overflow-hidden rounded-md border border-input focus-within:ring-1 focus-within:ring-ring">
+        <button
+          type="button"
+          aria-label={label + ' −'}
           disabled={disabled}
-          className="h-11 pr-14"
-          onChange={(event) => onChange(event.currentTarget.value)}
-        />
-        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-2xs text-muted-foreground">
-          {suffix}
-        </span>
+          onClick={() => onStep(-1)}
+          className="grid h-full w-7 shrink-0 place-items-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 sm:w-9"
+        >
+          <MinusIcon aria-hidden className="size-3.5" />
+        </button>
+        <label
+          htmlFor={id}
+          className="flex h-full min-w-0 flex-1 cursor-text items-center justify-center text-xs font-medium tabular-nums"
+        >
+          {prefix && <span aria-hidden>{prefix}</span>}
+          <span className="relative inline-flex min-w-0 overflow-hidden">
+            <span aria-hidden className="invisible h-8 leading-8 whitespace-pre">
+              {value || '0'}
+            </span>
+            <Input
+              id={id}
+              aria-labelledby={id + '-label'}
+              aria-describedby={unit ? id + '-unit' : undefined}
+              value={value}
+              inputMode={prefix ? 'decimal' : 'numeric'}
+              disabled={disabled}
+              className="absolute inset-0 h-8 rounded-none border-0 bg-transparent p-0 text-center text-xs font-medium tabular-nums shadow-none focus-visible:border-none focus-visible:ring-0 md:text-xs"
+              onChange={(event) => onChange(event.currentTarget.value)}
+            />
+          </span>
+          {suffix && <span aria-hidden>{suffix}</span>}
+        </label>
+        <button
+          type="button"
+          aria-label={label + ' +'}
+          disabled={disabled}
+          onClick={() => onStep(1)}
+          className="grid h-full w-7 shrink-0 place-items-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 sm:w-9"
+        >
+          <PlusIcon aria-hidden className="size-3.5" />
+        </button>
       </div>
+      {unit && (
+        <span id={id + '-unit'} className="sr-only">
+          {unit}
+        </span>
+      )}
     </div>
   )
 }
@@ -566,6 +628,7 @@ function LiquidityIntegerInput({
   value,
   maximum,
   suffix,
+  unit,
   disabled,
   onChange,
 }: {
@@ -574,38 +637,27 @@ function LiquidityIntegerInput({
   value: number
   maximum: number
   suffix?: string
+  unit?: string
   disabled: boolean
   onChange: (value: number) => void
 }) {
+  function setValue(draft: string) {
+    const nextValue = Number(draft)
+    if (Number.isFinite(nextValue)) {
+      onChange(Math.min(maximum, Math.max(1, Math.round(nextValue))))
+    }
+  }
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="text-xs font-semibold">
-        {label}
-      </label>
-      <div className="relative">
-        <Input
-          id={id}
-          type="number"
-          min={1}
-          max={maximum}
-          step={1}
-          value={value}
-          disabled={disabled}
-          className={cn('h-11', suffix && 'pr-8')}
-          onChange={(event) => {
-            const nextValue = Number(event.currentTarget.value)
-            if (Number.isFinite(nextValue)) {
-              onChange(Math.min(maximum, Math.max(1, Math.round(nextValue))))
-            }
-          }}
-        />
-        {suffix && (
-          <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
-            {suffix}
-          </span>
-        )}
-      </div>
-    </div>
+    <LiquidityInput
+      id={id}
+      label={label}
+      value={String(value)}
+      suffix={suffix}
+      unit={unit}
+      disabled={disabled}
+      onChange={setValue}
+      onStep={(direction) => setValue(String(value + direction))}
+    />
   )
 }
 
@@ -613,9 +665,11 @@ function SimulatedOrderBook({
   outcomeLabel,
   centerPriceCents,
   orders,
+  secondary,
 }: {
   outcomeLabel: string
   centerPriceCents: number
+  secondary?: boolean
   orders: Array<{ side: 'buy' | 'sell'; priceCents: number; shares: number }>
 }) {
   const t = useExtracted()
@@ -629,7 +683,10 @@ function SimulatedOrderBook({
 
   return (
     <div className="overflow-hidden rounded-xl border bg-background">
-      <div className="truncate border-b bg-muted/40 px-3 py-2 text-center text-xs font-semibold" title={outcomeLabel}>
+      <div
+        className={cn('truncate px-2 py-2 text-left text-xs font-semibold', secondary ? 'text-no' : 'text-yes')}
+        title={outcomeLabel}
+      >
         {outcomeLabel}
       </div>
       <div className="grid grid-cols-3 border-b px-2 py-1.5 text-2xs font-medium text-muted-foreground">
