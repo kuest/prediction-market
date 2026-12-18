@@ -104,12 +104,22 @@ describe('eventRules', () => {
     expect(screen.queryByText(/Chart prices may lag/)).not.toBeInTheDocument()
     rerender(<EventRules event={event} mode="inline" showLiveChartNotice />)
 
-    const notice = screen.getByText(/Chart prices may lag/)
-    const cards = notice.parentElement?.parentElement
+    const [mobileNotice, desktopNotice] = screen.getAllByText(/Chart prices may lag/)
+    const cards = mobileNotice?.parentElement?.parentElement
     expect(cards?.children[0]).toHaveTextContent('Resolution Source')
-    expect(cards?.children[1]).toContainElement(notice)
+    expect(cards?.children[1]).toContainElement(mobileNotice!)
     expect(cards?.children[2]).toHaveTextContent('Resolver')
-    expect(notice.parentElement).toHaveClass('sm:order-last', 'sm:col-span-2')
+    expect(cards?.children[3]).toContainElement(desktopNotice!)
+    expect(mobileNotice?.parentElement).toHaveClass('flex', 'sm:hidden')
+    expect(desktopNotice?.parentElement).toHaveClass('hidden', 'sm:flex', 'sm:col-span-2')
+  })
+
+  it('renders one notice after Resolver when there is no Resolution Source card', () => {
+    render(<EventRules event={createEvent()} mode="inline" showLiveChartNotice />)
+
+    const notice = screen.getByText(/Chart prices may lag/)
+    expect(notice.parentElement?.previousElementSibling).toHaveTextContent('Resolver')
+    expect(notice.parentElement).not.toHaveClass('hidden')
   })
 
   it('uses clarifications from a selected sports market outside the hero rules event', () => {

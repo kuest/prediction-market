@@ -15,11 +15,11 @@ import EventRelatedSlot from '@/app/[locale]/(platform)/event/[slug]/_components
 import EventRules from '@/app/[locale]/(platform)/event/[slug]/_components/EventRules'
 import EventTabsSection from '@/app/[locale]/(platform)/event/[slug]/_components/EventTabsSection'
 import ResolutionTimelinePanel from '@/app/[locale]/(platform)/event/[slug]/_components/ResolutionTimelinePanel'
+import { shouldUseLiveSeriesChart } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventLiveSeriesChartEligibility'
 import {
   resolveEventResolvedOutcomeIndex,
   toResolutionTimelineOutcome,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventResolvedOutcome'
-import { shouldUseLiveSeriesChart } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventLiveSeriesChartEligibility'
 import { shouldDisplayResolutionTimeline } from '@/app/[locale]/(platform)/event/[slug]/_utils/resolution-timeline-builder'
 import { cn } from '@/lib/utils'
 

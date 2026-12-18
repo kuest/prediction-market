@@ -497,18 +497,18 @@ export default function EventRules({
     </div>
   ) : null
 
-  const liveChartNotice = showLiveChartNotice ? (
-    <div
-      className={cn('flex items-start gap-2 rounded-lg border p-3', hasResolutionSourceUrl && 'sm:order-last sm:col-span-2')}
-    >
-      <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <p className="text-sm text-muted-foreground">
-        {t(
-          'Chart prices may lag by a few seconds and differ from prices on other exchanges. The market resolves using the source listed in the rules.',
-        )}
-      </p>
-    </div>
-  ) : null
+  function renderLiveChartNotice(className: string) {
+    return showLiveChartNotice ? (
+      <div className={cn('items-start gap-2 rounded-lg border p-3', className)}>
+        <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <p className="text-sm text-muted-foreground">
+          {t(
+            'Chart prices may lag by a few seconds and differ from prices on other exchanges. The market resolves using the source listed in the rules.',
+          )}
+        </p>
+      </div>
+    ) : null
+  }
 
   const content = (
     <div className={cn('space-y-2', { 'p-3': !isInline })}>
@@ -569,9 +569,10 @@ export default function EventRules({
 
       <div className={cn('mt-3 grid gap-3', { 'mb-3': isInline, 'sm:grid-cols-2': hasResolutionSourceUrl })}>
         {resolutionSourceBlock}
-        {hasResolutionSourceUrl && liveChartNotice}
+        {/* Keep the visible notice in reading order at each breakpoint. */}
+        {hasResolutionSourceUrl && renderLiveChartNotice('flex sm:hidden')}
         {resolverBlock}
-        {!hasResolutionSourceUrl && liveChartNotice}
+        {renderLiveChartNotice(hasResolutionSourceUrl ? 'hidden sm:col-span-2 sm:flex' : 'flex')}
       </div>
 
       {isDirectResolver && primaryMarket && (
