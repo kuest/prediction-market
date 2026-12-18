@@ -1566,9 +1566,9 @@ export default function DirectResolutionButton({
           {isResolved ? t('Final resolution') : t('Propose resolution')}
         </h4>
         {!isResolved && (
-          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {isProposalOnly
-              ? t('Propose the outcome once it can be verified. Earn the reward if confirmed.')
+              ? t('Propose a verifiable outcome and earn the reward if confirmed')
               : t('The selected result is final after an approved proposer submits it.')}
           </p>
         )}
