@@ -38,7 +38,6 @@ export default function EventDesktopSidebar({ event, initialMarket, initialOutco
           initialOutcome={initialOutcome}
         />
         <EventOrderPanelTermsDisclaimer />
-        <span className="border border-dashed"></span>
         <EventRelatedSlot event={event} placement="desktop" />
       </div>
     </aside>
