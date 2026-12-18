@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils'
 
 interface EventRelatedProps {
   event: Event
+  placement: 'mobile' | 'desktop'
 }
 
 interface BackgroundStyle {
@@ -187,18 +188,21 @@ function useTabIndicator({
   return { backgroundStyle, updateBackgroundPosition }
 }
 
-export default function EventRelated({ event }: EventRelatedProps) {
+export default function EventRelated({ event, placement }: EventRelatedProps) {
   const t = useExtracted()
   const locale = useLocale()
   const normalizeOutcomeLabel = useOutcomeLabel()
   const [activeTagByEvent, setActiveTagByEvent] = useState<Record<string, string>>({})
   const cryptoCadenceRouteSlug = isCryptoEvent(event) ? resolveCryptoCadenceRouteSlug(event) : null
   const defaultActiveTag = cryptoCadenceRouteSlug ?? 'all'
-  const activeTag = activeTagByEvent[event.slug] ?? defaultActiveTag
+  const selectedTag = activeTagByEvent[event.slug]
+  const activeTag = selectedTag ?? defaultActiveTag
 
   const {
     data: relatedEventsResult,
     isLoading: loading,
+    isPending,
+    isSuccess,
     error,
     refetch,
   } = useRelatedEvents({
@@ -349,7 +353,11 @@ export default function EventRelated({ event }: EventRelatedProps) {
     scrollElementIntoHorizontalView(container, activeButton)
   }
 
-  return (
+  if ((!selectedTag && isPending) || (isSuccess && activeTag === defaultActiveTag && visibleEvents.length === 0)) {
+    return null
+  }
+
+  const content = (
     <div className="grid w-full max-w-full gap-3">
       <div className="relative min-w-0">
         <div
@@ -398,9 +406,12 @@ export default function EventRelated({ event }: EventRelatedProps) {
       </div>
 
       {loading ? (
-        <div className="grid gap-2">
+        <div className="grid gap-2 lg:w-85">
           {Array.from({ length: 3 }, (_, index) => (
-            <EventRelatedSkeleton key={`skeleton-${event.slug}-${activeTag}-${index}`} />
+            <EventRelatedSkeleton
+              key={`skeleton-${event.slug}-${activeTag}-${index}`}
+              compactTitle={Boolean(cryptoCadenceRouteSlug)}
+            />
           ))}
         </div>
       ) : error ? (
@@ -463,11 +474,23 @@ export default function EventRelated({ event }: EventRelatedProps) {
             )
           })}
         </ul>
-      ) : (
-        <div className="rounded-xl border p-4 text-sm text-muted-foreground">
-          {t('No related events for this tag yet.')}
-        </div>
-      )}
+      ) : null}
+    </div>
+  )
+
+  if (placement === 'mobile') {
+    return (
+      <div className="grid gap-4 lg:hidden">
+        <h3 className="text-base font-medium">{t('Related')}</h3>
+        {content}
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-6">
+      <span aria-hidden="true" className="border border-dashed" />
+      {content}
     </div>
   )
 }
