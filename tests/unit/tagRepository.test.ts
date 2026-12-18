@@ -9,6 +9,7 @@ const mocks = hoisted(() => ({
 }))
 
 void mock.module('next/cache', () => ({
+  cacheLife: () => {},
   cacheTag: (...args: any[]) => mocks.cacheTag(...args),
   revalidatePath: (...args: any[]) => mocks.revalidatePath(...args),
 }))

@@ -72,7 +72,7 @@ import {
 } from '@/lib/db/schema/events/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import {
   buildRelatedEventPrimaryOutcomes,
   selectCryptoRelatedEventCandidates,
@@ -2001,8 +2001,7 @@ async function getCachedSeriesEventsBySeriesSlug(seriesSlug: string): Promise<Ev
 
 async function getCachedLiveChartConfigBySeriesSlug(seriesSlug: string): Promise<EventLiveChartConfig | null> {
   'use cache'
-  cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-  cacheTag(cacheTags.seriesEvents(seriesSlug))
+  cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
 
   const normalizedSeriesSlug = seriesSlug.trim()
 

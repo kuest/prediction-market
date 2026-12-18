@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, exists, ilike, inArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { cacheTag } from 'next/cache'
+import { cacheLife, cacheTag } from 'next/cache'
 import { createHash } from 'node:crypto'
 
 import type { NonDefaultLocale, SupportedLocale } from '@/i18n/locales'
@@ -341,6 +341,7 @@ async function getVisibleActiveEventCountsByTagSlugs(tagSlugs: string[]): Promis
 
 async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResult> {
   'use cache'
+  cacheLife({ stale: 300, revalidate: 300, expire: 3_600 })
   cacheTag(cacheTags.mainTags(locale))
 
   const { data: mainTagsResult, error } = await runQuery(async () => {

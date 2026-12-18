@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
 import { event_live_chart_configs } from '@/lib/db/schema/events/tables'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import { buildSportsSlugResolver } from '@/lib/sports-slug-mapping'
 
 import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
@@ -172,7 +172,7 @@ describe('event repository first-load queries', () => {
     })
   })
 
-  it('tags shared chart configuration with the same series invalidation and lifetime', async () => {
+  it('keeps chart configuration independent of changes to the series navigation', async () => {
     const config = { series_slug: 'btc-5m', provider: 'chainlink', window_seconds: 60, enabled: true }
     mocks.select.mockReturnValue(queryResult(Promise.resolve([config])))
 
@@ -184,8 +184,8 @@ describe('event repository first-load queries', () => {
       }),
     )
     expect(mocks.select.mock.calls[0]?.[0]).not.toHaveProperty('event_type')
-    expect(mocks.cacheLife).toHaveBeenCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    expect(mocks.cacheTag).toHaveBeenCalledWith('series-events:btc-5m')
+    expect(mocks.cacheLife).toHaveBeenCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+    expect(mocks.cacheTag).not.toHaveBeenCalled()
   })
 
   it('returns a transient series database error through QueryResult and retries the next read', async () => {

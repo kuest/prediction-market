@@ -4,10 +4,12 @@ import { connection, NextResponse } from 'next/server'
 import { EventRepository } from '@/lib/db/queries/event'
 import { events } from '@/lib/db/schema/events/tables'
 import { db } from '@/lib/drizzle'
+import { selectInitialSeriesEvents } from '@/lib/event-series-navigation'
 
 export async function GET(request: Request) {
   await connection()
-  const eventSlug = new URL(request.url).searchParams.get('eventSlug')?.trim() ?? ''
+  const { searchParams } = new URL(request.url)
+  const eventSlug = searchParams.get('eventSlug')?.trim() ?? ''
   if (!eventSlug || eventSlug.length > 512) {
     return NextResponse.json({ error: 'A valid eventSlug is required' }, { status: 400 })
   }
@@ -33,7 +35,10 @@ export async function GET(request: Request) {
       throw error
     }
 
-    return NextResponse.json(data ?? [], { headers: { 'Cache-Control': 'no-store' } })
+    const seriesEvents = data ?? []
+    const result =
+      searchParams.get('view') === 'navigation' ? selectInitialSeriesEvents(seriesEvents, eventSlug) : seriesEvents
+    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('Failed to load event series history', error)
     return NextResponse.json({ error: 'Failed to load event series history' }, { status: 500 })

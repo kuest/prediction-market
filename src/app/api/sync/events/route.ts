@@ -4,7 +4,6 @@ import { revalidateTag } from 'next/cache'
 import type { SportsSourceCandidate } from '@/lib/sports-source'
 import type { SportsSourceProviderSettings } from '@/lib/sports-source/settings'
 
-import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import {
   loadAllowedMarketCreatorWallets,
   refreshAllowedMarketCreatorSiteSources,
@@ -2240,9 +2239,6 @@ async function invalidateEventCaches(
   if (listTagInvalidated) {
     revalidateTag(cacheTags.eventsList, { expire: 0 })
     revalidateTag(cacheTags.homeFeaturedEvents, { expire: 0 })
-    for (const locale of SUPPORTED_LOCALES) {
-      revalidateTag(cacheTags.mainTags(locale), { expire: 0 })
-    }
   }
   if (sitemapTagInvalidated) {
     revalidateTag(cacheTags.sitemap, { expire: 0 })
@@ -2257,7 +2253,6 @@ async function invalidateEventCaches(
       listTagInvalidated,
       sitemapTagInvalidated,
       homeFeaturedTagInvalidated,
-      mainTagsInvalidations: listTagInvalidated ? SUPPORTED_LOCALES.length : 0,
       eventTagInvalidations: 0,
       seriesEventsTagInvalidations: seriesSlugsToInvalidate.size,
       uniqueEventIdsCount: 0,
@@ -2291,7 +2286,6 @@ async function invalidateEventCaches(
     listTagInvalidated,
     sitemapTagInvalidated,
     homeFeaturedTagInvalidated,
-    mainTagsInvalidations: listTagInvalidated ? SUPPORTED_LOCALES.length : 0,
     eventTagInvalidations,
     seriesEventsTagInvalidations: seriesSlugsToInvalidate.size,
     uniqueEventIdsCount: uniqueEventIds.length,

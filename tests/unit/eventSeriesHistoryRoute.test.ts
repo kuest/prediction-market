@@ -87,6 +87,23 @@ describe('event series history route', () => {
     await expect(response.json()).resolves.toEqual(history)
   })
 
+  it('bounds the initial navigation payload without removing upcoming rounds', async () => {
+    const upcoming = { id: 'next', slug: 'next', status: 'active' }
+    const history = Array.from({ length: 20 }, (_, index) => ({
+      id: `old-${index}`,
+      slug: `old-${index}`,
+      status: 'resolved',
+    }))
+    mocks.findPublicEvent.mockResolvedValue([{ series_slug: 'btc-15m' }])
+    mocks.getSeriesEventsBySeriesSlug.mockResolvedValue({ data: [...history, upcoming], error: null })
+
+    const response = await GET(new Request('https://example.com/api/events/series?eventSlug=old-0&view=navigation'))
+    const data = await response.json()
+
+    expect(data).toHaveLength(6)
+    expect(data).toContainEqual(upcoming)
+  })
+
   it('returns no history for an event without a series', async () => {
     mocks.findPublicEvent.mockResolvedValue([{ series_slug: null }])
 
