@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react'
 
-import { BadgeInfoIcon, GiftIcon, LinkIcon } from 'lucide-react'
+import { BadgeInfoIcon, GiftIcon, InfoIcon, LinkIcon } from 'lucide-react'
 import { useExtracted, useLocale } from 'next-intl'
 import Image from 'next/image'
 import { useCallback, useEffect, useState } from 'react'
@@ -36,6 +36,7 @@ interface EventRulesProps {
   event: Event
   mode?: 'accordion' | 'inline'
   showEndDate?: boolean
+  showLiveChartNotice?: boolean
   marketConditionId?: string
   initialMarketConditionId?: string
 }
@@ -188,6 +189,7 @@ export default function EventRules({
   event,
   mode = 'accordion',
   showEndDate = false,
+  showLiveChartNotice = false,
   marketConditionId,
   initialMarketConditionId,
 }: EventRulesProps) {
@@ -495,6 +497,19 @@ export default function EventRules({
     </div>
   ) : null
 
+  function renderLiveChartNotice(className: string) {
+    return showLiveChartNotice ? (
+      <div className={cn('items-start gap-2 rounded-lg border p-3', className)}>
+        <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <p className="text-sm text-muted-foreground">
+          {t(
+            'Chart prices may lag by a few seconds and differ from prices on other exchanges. The market resolves using the source listed in the rules.',
+          )}
+        </p>
+      </div>
+    ) : null
+  }
+
   const content = (
     <div className={cn('space-y-2', { 'p-3': !isInline })}>
       {hasAdditionalContext && (
@@ -552,14 +567,13 @@ export default function EventRules({
         </p>
       )}
 
-      {hasResolutionSourceUrl ? (
-        <div className={cn('mt-3 grid gap-3 sm:grid-cols-2', { 'mb-3': isInline })}>
-          {resolutionSourceBlock}
-          {resolverBlock}
-        </div>
-      ) : (
-        <div className={cn('mt-3', { 'mb-3': isInline })}>{resolverBlock}</div>
-      )}
+      <div className={cn('mt-3 grid gap-3', { 'mb-3': isInline, 'sm:grid-cols-2': hasResolutionSourceUrl })}>
+        {resolutionSourceBlock}
+        {/* Keep the visible notice in reading order at each breakpoint. */}
+        {hasResolutionSourceUrl && renderLiveChartNotice('flex sm:hidden')}
+        {resolverBlock}
+        {renderLiveChartNotice(hasResolutionSourceUrl ? 'hidden sm:col-span-2 sm:flex' : 'flex')}
+      </div>
 
       {isDirectResolver && primaryMarket && (
         <div id={resolutionProposalTargetId}>

@@ -375,7 +375,7 @@ export default function EventProvideLiquidityDialog({
       compactTop
     >
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
-        <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-3">
+        <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] grid-rows-[auto_auto] gap-x-3 gap-y-1.5">
           <LiquidityInput
             id="liquidity-budget"
             label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
@@ -567,7 +567,7 @@ function LiquidityInput({
   onStep: (direction: -1 | 1) => void
 }) {
   return (
-    <div className="min-w-0 space-y-1.5">
+    <div className="row-span-2 grid min-w-0 grid-rows-subgrid">
       <label id={id + '-label'} htmlFor={id} className="text-xs font-semibold">
         {label}
       </label>
