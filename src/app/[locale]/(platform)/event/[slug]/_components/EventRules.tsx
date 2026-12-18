@@ -499,9 +499,9 @@ export default function EventRules({
 
   function renderLiveChartNotice(className: string) {
     return showLiveChartNotice ? (
-      <div className={cn('items-start gap-2 rounded-lg border p-3', className)}>
-        <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">
+      <div className={cn('items-center gap-2 rounded-lg border p-3', className)}>
+        <InfoIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <p className="text-xs text-muted-foreground">
           {t(
             'Chart prices may lag by a few seconds and differ from prices on other exchanges. The market resolves using the source listed in the rules.',
           )}
