@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react'
 
 import type { EventSeriesEntry } from '@/types'
 
+import IntentPrefetchLink from '@/app/[locale]/(platform)/_components/IntentPrefetchLink'
 import {
   isShortLiveSeriesCadence,
   resolveLiveSeriesCountdown,
@@ -563,9 +564,9 @@ export default function EventSeriesPills({
                 <HoverCard key={event.id}>
                   <HoverCardTrigger
                     render={
-                      <Link
+                      <IntentPrefetchLink
                         href={resolveEventPagePath(event)}
-                        prefetch={false}
+                        intentOnly
                         className={cn(
                           `inline-flex h-[34px] cursor-pointer items-center rounded-full px-3 text-xs leading-none font-semibold transition-colors`,
                           isCurrentEvent
@@ -586,7 +587,7 @@ export default function EventSeriesPills({
                           </span>
                         )}
                         <span>{pillLabel}</span>
-                      </Link>
+                      </IntentPrefetchLink>
                     }
                   />
                   <SeriesEventCountdownHoverCardContent
@@ -739,10 +740,10 @@ export default function EventSeriesPills({
           unresolvedEvents.map((event) => {
             const isCurrent = event.slug === currentEventSlug
             return (
-              <Link
+              <IntentPrefetchLink
                 key={event.id}
                 href={resolveEventPagePath(event)}
-                prefetch={false}
+                intentOnly
                 className={cn(
                   `inline-flex h-8 items-center rounded-full px-3 text-xs leading-none font-semibold transition-colors`,
                   isCurrent
@@ -751,7 +752,7 @@ export default function EventSeriesPills({
                 )}
               >
                 {eventLabel(event)}
-              </Link>
+              </IntentPrefetchLink>
             )
           })}
       </div>

@@ -104,6 +104,34 @@ describe('event series history route', () => {
     expect(data).toContainEqual(upcoming)
   })
 
+  it('keeps a directly accessible current window that is excluded from the public series list', async () => {
+    const current = {
+      id: 'old',
+      slug: 'old',
+      status: 'resolved',
+      series_slug: 'btc-15m',
+      end_date: null,
+      resolved_at: null,
+      created_at: new Date('2026-12-18T10:00:00.000Z'),
+    }
+    mocks.findPublicEvent.mockResolvedValue([current])
+    mocks.getSeriesEventsBySeriesSlug.mockResolvedValue({ data: [], error: null })
+
+    const response = await GET(new Request('https://example.com/api/events/series?eventSlug=old&view=navigation'))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual([
+      {
+        id: 'old',
+        slug: 'old',
+        status: 'resolved',
+        end_date: null,
+        resolved_at: null,
+        created_at: current.created_at.toISOString(),
+      },
+    ])
+  })
+
   it('returns no history for an event without a series', async () => {
     mocks.findPublicEvent.mockResolvedValue([{ series_slug: null }])
 
