@@ -863,9 +863,7 @@ describe('DirectResolutionButton', () => {
     const { unmount } = render(<DirectResolutionButton market={market} event={event} />)
     expect(await screen.findByText('Bond at risk: $300')).toBeInTheDocument()
     expect(screen.getByText('Reward: $4')).toBeInTheDocument()
-    expect(
-      screen.getByText('Propose the outcome once it can be verified. Earn the reward if confirmed.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Propose a verifiable outcome and earn the reward if confirmed')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /Yes/ }))
     fireEvent.click(screen.getByText('I have read the market rules and will resolve according to them.'))
     const reviewButton = screen.getByRole('button', { name: 'Review proposal' })
