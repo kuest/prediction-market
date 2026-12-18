@@ -434,17 +434,24 @@ export default function EventProvideLiquidityDialog({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <SimulatedOrderBook
-            outcomeLabel={primaryOutcomeLabel}
-            centerPriceCents={centerPriceCents}
-            orders={primaryOrders}
-          />
-          <SimulatedOrderBook
-            outcomeLabel={secondaryOutcomeLabel}
-            centerPriceCents={noPriceCents}
-            orders={secondaryOrders}
-          />
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold">
+            {t('Order Book')}
+            {' · '}
+            {t('Preview')}
+          </h3>
+          <div className="grid grid-cols-2 gap-3">
+            <SimulatedOrderBook
+              outcomeLabel={primaryOutcomeLabel}
+              centerPriceCents={centerPriceCents}
+              orders={primaryOrders}
+            />
+            <SimulatedOrderBook
+              outcomeLabel={secondaryOutcomeLabel}
+              centerPriceCents={noPriceCents}
+              orders={secondaryOrders}
+            />
+          </div>
         </div>
 
         <div className="sticky bottom-0 z-20 -mx-1 space-y-2 bg-background/95 px-1 py-2 backdrop-blur-sm">
