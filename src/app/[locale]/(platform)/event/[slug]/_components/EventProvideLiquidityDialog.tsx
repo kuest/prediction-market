@@ -381,6 +381,7 @@ export default function EventProvideLiquidityDialog({
             label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
             value={budget}
             prefix="$"
+            unit={t({ id: 'liquidityBudgetUnit', message: 'US dollars (USDC)' })}
             onStep={(direction) =>
               setBudget(
                 String(
@@ -408,6 +409,7 @@ export default function EventProvideLiquidityDialog({
             value={priceStepCents}
             maximum={25}
             suffix="¢"
+            unit={t({ id: 'liquidityPriceStepUnit', message: 'Cents' })}
             disabled={isSubmitting}
             onChange={setPriceStepCents}
           />
@@ -549,6 +551,7 @@ function LiquidityInput({
   value,
   prefix,
   suffix,
+  unit,
   disabled,
   onChange,
   onStep,
@@ -558,13 +561,14 @@ function LiquidityInput({
   value: string
   prefix?: string
   suffix?: string
+  unit?: string
   disabled: boolean
   onChange: (value: string) => void
   onStep: (direction: -1 | 1) => void
 }) {
   return (
     <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="text-xs font-semibold">
+      <label id={id + '-label'} htmlFor={id} className="text-xs font-semibold">
         {label}
       </label>
       <div className="flex h-11 items-center gap-0.5 overflow-hidden rounded-md border border-input focus-within:ring-1 focus-within:ring-ring">
@@ -577,7 +581,10 @@ function LiquidityInput({
         >
           <MinusIcon aria-hidden className="size-3.5" />
         </button>
-        <div className="flex min-w-0 flex-1 items-center justify-center text-xs font-medium tabular-nums">
+        <label
+          htmlFor={id}
+          className="flex h-full min-w-0 flex-1 cursor-text items-center justify-center text-xs font-medium tabular-nums"
+        >
           {prefix && <span aria-hidden>{prefix}</span>}
           <span className="relative inline-flex min-w-0 overflow-hidden">
             <span aria-hidden className="invisible h-8 leading-8 whitespace-pre">
@@ -585,6 +592,8 @@ function LiquidityInput({
             </span>
             <Input
               id={id}
+              aria-labelledby={id + '-label'}
+              aria-describedby={unit ? id + '-unit' : undefined}
               value={value}
               inputMode={prefix ? 'decimal' : 'numeric'}
               disabled={disabled}
@@ -593,7 +602,7 @@ function LiquidityInput({
             />
           </span>
           {suffix && <span aria-hidden>{suffix}</span>}
-        </div>
+        </label>
         <button
           type="button"
           aria-label={label + ' +'}
@@ -604,6 +613,11 @@ function LiquidityInput({
           <PlusIcon aria-hidden className="size-3.5" />
         </button>
       </div>
+      {unit && (
+        <span id={id + '-unit'} className="sr-only">
+          {unit}
+        </span>
+      )}
     </div>
   )
 }
@@ -614,6 +628,7 @@ function LiquidityIntegerInput({
   value,
   maximum,
   suffix,
+  unit,
   disabled,
   onChange,
 }: {
@@ -622,6 +637,7 @@ function LiquidityIntegerInput({
   value: number
   maximum: number
   suffix?: string
+  unit?: string
   disabled: boolean
   onChange: (value: number) => void
 }) {
@@ -637,6 +653,7 @@ function LiquidityIntegerInput({
       label={label}
       value={String(value)}
       suffix={suffix}
+      unit={unit}
       disabled={disabled}
       onChange={setValue}
       onStep={(direction) => setValue(String(value + direction))}
