@@ -16,7 +16,6 @@ import { useTradingOnboarding } from '@/app/[locale]/(platform)/_providers/Tradi
 import EventTradeToast from '@/app/[locale]/(platform)/event/[slug]/_components/EventTradeToast'
 import ResponsiveTradingDialog from '@/app/[locale]/(platform)/event/[slug]/_components/ResponsiveTradingDialog'
 import { buildUserOpenOrdersQueryKey } from '@/app/[locale]/(platform)/event/[slug]/_hooks/useUserOpenOrdersQuery'
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
@@ -58,6 +57,8 @@ interface EventProvideLiquidityDialogProps {
   onSuccess?: () => void
 }
 
+const DEFAULT_LIQUIDITY_BUDGET = '100'
+
 type NumericDraftSetter = (value: string) => void
 
 function sanitizeDecimalDraft(rawValue: string, setValue: NumericDraftSetter) {
@@ -89,6 +90,7 @@ export default function EventProvideLiquidityDialog({
   onSuccess,
 }: EventProvideLiquidityDialogProps) {
   const t = useExtracted()
+  const startingPriceLabel = t({ id: 'liquidityStartingPrice', message: 'Starting price' })
   const locale = useLocale()
   const queryClient = useQueryClient()
   const user = useUser()
@@ -98,13 +100,12 @@ export default function EventProvideLiquidityDialog({
   const normalizeOutcomeLabel = useOutcomeLabel()
   const { signTypedDataAsync } = useSignTypedData()
   const { runWithSignaturePrompt } = useSignaturePromptRunner()
-  const [budget, setBudget] = useState('15')
+  const [budget, setBudget] = useState(DEFAULT_LIQUIDITY_BUDGET)
   const [centerPriceCents, setCenterPriceCents] = useState(50)
   const [levelsPerSide, setLevelsPerSide] = useState(3)
   const [priceStepCents, setPriceStepCents] = useState(2)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [signatureProgress, setSignatureProgress] = useState(0)
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false)
 
   const yesOutcome = market.outcomes.find((outcome) => outcome.outcome_index === OUTCOME_INDEX.YES)
   const noOutcome = market.outcomes.find((outcome) => outcome.outcome_index === OUTCOME_INDEX.NO)
@@ -158,13 +159,12 @@ export default function EventProvideLiquidityDialog({
   })()
 
   function resetForm() {
-    setBudget('15')
+    setBudget(DEFAULT_LIQUIDITY_BUDGET)
     setCenterPriceCents(50)
     setLevelsPerSide(3)
     setPriceStepCents(2)
     setIsSubmitting(false)
     setSignatureProgress(0)
-    setIsPreviewOpen(false)
   }
 
   function handleOpenChange(nextOpen: boolean) {
@@ -370,15 +370,15 @@ export default function EventProvideLiquidityDialog({
   return (
     <ResponsiveTradingDialog open={open} title={t('Provide initial liquidity')} onOpenChange={handleOpenChange}>
       <div className="grid max-h-[62vh] gap-5 overflow-y-auto pr-1">
-        <LiquidityInput
-          id="liquidity-budget"
-          label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
-          value={budget}
-          suffix="USDC"
-          disabled={isSubmitting}
-          onChange={(value) => sanitizeDecimalDraft(value, setBudget)}
-        />
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-3">
+          <LiquidityInput
+            id="liquidity-budget"
+            label={t({ id: 'liquidityBudget', message: 'Liquidity budget' })}
+            value={budget}
+            suffix="USDC"
+            disabled={isSubmitting}
+            onChange={(value) => sanitizeDecimalDraft(value, setBudget)}
+          />
           <LiquidityIntegerInput
             id="liquidity-levels"
             label={t('Levels per side')}
@@ -399,13 +399,14 @@ export default function EventProvideLiquidityDialog({
         </div>
 
         <div className="space-y-2">
+          <div className="text-xs font-semibold">{startingPriceLabel}</div>
           <Slider
             min={1}
             max={99}
             step={1}
             value={centerPriceCents}
             disabled={isSubmitting}
-            thumbAriaLabel={t('Starting chance')}
+            thumbAriaLabel={startingPriceLabel}
             trackClassName="h-2 bg-transparent"
             indicatorClassName="hidden"
             thumbClassName="border-2 border-background bg-foreground"
@@ -433,42 +434,27 @@ export default function EventProvideLiquidityDialog({
           </div>
         </div>
 
-        <Accordion
-          value={isPreviewOpen ? ['order-book-preview'] : []}
-          className="rounded-xl border"
-          onValueChange={(value) => setIsPreviewOpen(value[0] === 'order-book-preview')}
-        >
-          <AccordionItem value="order-book-preview" className="border-0">
-            <AccordionTrigger className="cursor-pointer px-3 py-2.5 text-xs font-semibold hover:no-underline">
-              <span>
-                {t('Order Book')}
-                {' · '}
-                {t('Preview')}
-              </span>
-            </AccordionTrigger>
-            <AccordionContent className="px-3 [&>div]:pb-3">
-              <div className="grid grid-cols-2 gap-3">
-                <SimulatedOrderBook
-                  outcomeLabel={primaryOutcomeLabel}
-                  centerPriceCents={centerPriceCents}
-                  orders={primaryOrders}
-                />
-                <SimulatedOrderBook
-                  outcomeLabel={secondaryOutcomeLabel}
-                  centerPriceCents={noPriceCents}
-                  orders={secondaryOrders}
-                />
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold">
+            {t('Order Book')}
+            {' · '}
+            {t('Preview')}
+          </h3>
+          <div className="grid grid-cols-2 gap-3">
+            <SimulatedOrderBook
+              outcomeLabel={primaryOutcomeLabel}
+              centerPriceCents={centerPriceCents}
+              orders={primaryOrders}
+            />
+            <SimulatedOrderBook
+              outcomeLabel={secondaryOutcomeLabel}
+              centerPriceCents={noPriceCents}
+              orders={secondaryOrders}
+            />
+          </div>
+        </div>
 
-        <div
-          className={cn(
-            'space-y-2',
-            isPreviewOpen && 'sticky bottom-0 z-20 -mx-1 bg-background/95 px-1 py-2 backdrop-blur-sm',
-          )}
-        >
+        <div className="sticky bottom-0 z-20 -mx-1 space-y-2 bg-background/95 px-1 py-2 backdrop-blur-sm">
           {validationError && (
             <div
               className={cn(
