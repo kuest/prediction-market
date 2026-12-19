@@ -56,9 +56,7 @@ describe('event page cache tags', () => {
     expect(cachedFunction).toContain("'use cache'")
     expect(cachedFunction).toContain('getEventPageCacheLife(eventPageData?.event, eventPageData?.isDegraded)')
     expect(cachedFunction).toContain('cacheLife(cacheProfile)')
-    expect(cachedFunction).toContain(
-      "includeMarketSnapshot: eventPageData.event.status !== 'active' || cacheProfile.revalidate !== Infinity",
-    )
+    expect(cachedFunction).toContain('includeMarketSnapshot: cacheProfile.revalidate !== Infinity')
     expect(cachedFunction).toContain('cacheTag(cacheTags.event(slug))')
     expect(cachedFunction).not.toContain('cacheTag(cacheTags.seriesEvents(')
   })

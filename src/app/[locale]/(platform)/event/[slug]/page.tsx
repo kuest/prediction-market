@@ -78,7 +78,7 @@ async function CachedEventPageContent({ slug }: { slug: string }) {
     event: eventPageData.event,
     siteName: runtimeTheme.site.name,
     locale,
-    includeMarketSnapshot: eventPageData.event.status !== 'active' || cacheProfile.revalidate !== Infinity,
+    includeMarketSnapshot: cacheProfile.revalidate !== Infinity,
   })
 
   return (

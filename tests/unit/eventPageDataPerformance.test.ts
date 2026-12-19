@@ -111,6 +111,25 @@ describe('event page first-load data', () => {
     expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: Infinity, expire: Infinity })
   })
 
+  it('retries short-lived partial sports pages after a group load fails', async () => {
+    const sports = { ...event, status: 'resolved', sports_sport_slug: 'soccer' }
+    mocks.event.mockResolvedValue({ data: sports, error: null })
+    mocks.sportsGroup.mockImplementationOnce(
+      async (sourceEvent: Event, _locale: string, options: { onLoadError: () => void }) => {
+        options.onLoadError()
+        return sourceEvent
+      },
+    )
+
+    const partial = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(partial?.isDegraded).toBe(true)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
+
+    const recovered = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(recovered?.isDegraded).toBe(false)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 300, revalidate: 604_800, expire: 2_592_000 })
+  })
+
   it('keeps rendered sports score data on the existing active cache policy', async () => {
     mocks.sportsGroup.mockResolvedValue({ ...event, sports_teams: [{ name: 'Home' }] })
     await loadEventPagePublicContentData(event.slug, 'en')

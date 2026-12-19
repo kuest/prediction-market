@@ -76,6 +76,9 @@ export async function loadEventPagePublicContentData(
   let isDegraded = false
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
+    onLoadError: () => {
+      isDegraded = true
+    },
   })
 
   const seriesSlug = event.series_slug?.trim()

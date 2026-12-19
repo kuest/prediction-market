@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render as renderWithProviders, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test'
 
 import type { Event } from '@/types'
 
-import { hoisted } from '../bun-test-helpers'
+import { hoisted, useFakeTimers, useRealTimers } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({ isMobile: false, chartProps: null as any, chartRequests: [] as string[] }))
 
@@ -36,6 +36,10 @@ function render(ui: React.ReactElement) {
   return renderWithProviders(ui, {
     wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
   })
+}
+
+function navigationResponse(data: unknown, ok = true) {
+  return { ok, json: async () => data } as Response
 }
 
 describe('event chart section', () => {
@@ -78,25 +82,76 @@ describe('event chart section', () => {
     },
   )
 
-  it('refreshes series navigation at the close of the current round', async () => {
+  it.each([
+    { name: 'no successor yet', firstResult: () => navigationResponse([]), closesIn: 100 },
+    { name: 'temporary server error', firstResult: () => navigationResponse([], false), closesIn: 100 },
+    { name: 'a long-running round', firstResult: () => navigationResponse([]), closesIn: 2_147_483_747 },
+  ])('refreshes open series navigation after $name', async ({ firstResult, closesIn }) => {
+    useFakeTimers()
     const round = {
       ...singleEvent,
       slug: 'closing-round',
       status: 'active',
       series_slug: 'btc',
-      end_date: new Date(Date.now() + 150).toISOString(),
+      end_date: new Date(Date.now() + closesIn).toISOString(),
     } as Event
-    const next = { id: 'next', slug: 'next-round', status: 'active' }
+    const next = {
+      id: 'next',
+      slug: 'next-round',
+      status: 'active',
+      end_date: new Date(Date.now() + closesIn + 900_000).toISOString(),
+    }
     const fetchNavigation = spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([next]))
+      .mockResolvedValueOnce(navigationResponse([]))
+      .mockResolvedValueOnce(firstResult())
+      .mockResolvedValueOnce(navigationResponse([next]))
+    const view = render(<EventChartSection event={round} />)
 
     try {
-      render(<EventChartSection event={round} />)
-      await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([next]))
+      await act(async () => {})
+      expect(fetchNavigation).toHaveBeenCalledTimes(1)
+      if (closesIn > 2_147_483_647) {
+        await act(async () => jest.advanceTimersByTime(2_147_483_647))
+        expect(fetchNavigation).toHaveBeenCalledTimes(1)
+        await act(async () => jest.advanceTimersByTime(100))
+      } else {
+        await act(async () => jest.advanceTimersByTime(closesIn))
+      }
       expect(fetchNavigation).toHaveBeenCalledTimes(2)
+      await act(async () => jest.advanceTimersByTime(10_000))
+      await act(async () => jest.advanceTimersByTime(5))
+      expect(mocks.chartProps.seriesEvents).toEqual([next])
+      await act(async () => jest.advanceTimersByTime(90_000))
+      expect(fetchNavigation).toHaveBeenCalledTimes(3)
     } finally {
+      view.unmount()
       fetchNavigation.mockRestore()
+      useRealTimers()
+    }
+  })
+
+  it('stops retrying when the next round never appears', async () => {
+    useFakeTimers()
+    const round = {
+      ...singleEvent,
+      slug: 'missing-successor',
+      status: 'active',
+      series_slug: 'btc',
+      end_date: new Date(Date.now() + 100).toISOString(),
+    } as Event
+    const fetchNavigation = spyOn(globalThis, 'fetch').mockImplementation(async () => navigationResponse([]))
+    const view = render(<EventChartSection event={round} />)
+
+    try {
+      await act(async () => {})
+      for (const delay of [100, 10_000, 20_000, 40_000, 120_000]) {
+        await act(async () => jest.advanceTimersByTime(delay))
+      }
+      expect(fetchNavigation).toHaveBeenCalledTimes(5)
+    } finally {
+      view.unmount()
+      fetchNavigation.mockRestore()
+      useRealTimers()
     }
   })
 
