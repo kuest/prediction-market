@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 
-import type { Event, EventSeriesEntry } from '@/types'
+import type { Event } from '@/types'
 
 import { hoisted } from '../bun-test-helpers'
 
@@ -61,17 +61,17 @@ describe('event page first-load data', () => {
     expect(mocks.series).not.toHaveBeenCalled()
     expect(mocks.chart).toHaveBeenCalledWith('btc-5m', true)
     expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
-    expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 300, revalidate: 604_800, expire: 2_592_000 })
+    expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 300, revalidate: Infinity, expire: Infinity })
   })
 
-  it('loads active navigation and chart data together', async () => {
+  it('keeps active pages independent of series navigation while loading chart configuration', async () => {
     const config = { series_slug: 'btc-5m', enabled: true }
     mocks.chart.mockResolvedValue({ data: config, error: null })
 
     const result = await loadEventPagePublicContentData(event.slug, 'en')
 
-    expect(mocks.series).toHaveBeenCalledTimes(1)
-    expect(mocks.series).toHaveBeenCalledWith('btc-5m')
+    expect(mocks.series).not.toHaveBeenCalled()
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: Infinity, expire: Infinity })
     expect(result?.liveChartConfig).toEqual(config)
     expect(result?.seriesEvents[0]?.slug).toBe(event.slug)
   })
@@ -82,55 +82,57 @@ describe('event page first-load data', () => {
 
     const result = await loadEventPagePublicContentData(event.slug, 'en')
 
-    expect(mocks.series).toHaveBeenCalledTimes(1)
-    expect(mocks.series).toHaveBeenCalledWith('group-series')
+    expect(mocks.series).not.toHaveBeenCalled()
     expect(result?.liveChartConfig).toEqual({ series_slug: 'group-series' })
     expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
   })
 
-  it('keeps the current event while trimming large resolved history from initial HTML', async () => {
-    const history: EventSeriesEntry[] = Array.from({ length: 2_880 }, (_, index) => ({
-      id: `past-${index}`,
-      slug: `past-${index}`,
-      status: 'resolved',
-      end_date: new Date(Date.parse(event.end_date!) - (index + 1) * 300_000).toISOString(),
-      resolved_at: null,
-      created_at: event.created_at,
-      resolved_direction: index % 2 === 0 ? 'up' : 'down',
-    }))
-    mocks.series.mockResolvedValue({ data: history, error: null })
-
-    const result = await loadEventPagePublicContentData(event.slug, 'en')
-
-    expect(result?.seriesEvents.length).toBeLessThanOrEqual(11)
-    expect(result?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
-    expect(history).toHaveLength(2_880)
+  it('uses the short retry policy for missing event data', async () => {
+    mocks.event.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    expect(await loadEventPagePublicContentData(event.slug, 'en')).toBeNull()
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
   })
 
-  it.each(['series', 'chart'] as const)(
-    'keeps the event and the healthy query results when %s fails',
-    async (query) => {
-      const config = { series_slug: 'btc-5m', enabled: true }
-      const next = { ...event, id: 'btc-next', slug: 'bitcoin-next', end_date: '2026-11-15T16:05:00Z' }
-      mocks.series.mockResolvedValue({ data: [next], error: null })
-      mocks.chart.mockResolvedValue({ data: config, error: null })
-      if (query === 'chart') {
-        mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
-      } else {
-        mocks.series.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
-      }
+  it('uses the short retry policy when chart config fails and recovers on a later load', async () => {
+    const config = { series_slug: 'btc-5m', enabled: true }
+    mocks.chart.mockResolvedValue({ data: config, error: null })
+    mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
 
-      const degraded = await loadEventPagePublicContentData(event.slug, 'en')
-      expect(degraded?.event).toBe(event)
-      expect(degraded?.liveChartConfig).toEqual(query === 'chart' ? null : config)
-      expect(degraded?.seriesEvents.some((entry) => entry.slug === event.slug)).toBe(true)
-      expect(degraded?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(query === 'chart')
-      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
+    const degraded = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(degraded?.event).toBe(event)
+    expect(degraded?.liveChartConfig).toBeNull()
+    expect(degraded?.isDegraded).toBe(true)
+    expect(degraded?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
 
-      const result = await loadEventPagePublicContentData(event.slug, 'en')
-      expect(result?.liveChartConfig).toEqual(config)
-      expect(result?.seriesEvents.some((entry) => entry.slug === next.slug)).toBe(true)
-      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3660 })
-    },
-  )
+    const result = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(result?.liveChartConfig).toEqual(config)
+    expect(result?.isDegraded).toBe(false)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: Infinity, expire: Infinity })
+  })
+
+  it('retries short-lived partial sports pages after a group load fails', async () => {
+    const sports = { ...event, status: 'resolved', sports_sport_slug: 'soccer' }
+    mocks.event.mockResolvedValue({ data: sports, error: null })
+    mocks.sportsGroup.mockImplementationOnce(
+      async (sourceEvent: Event, _locale: string, options: { onLoadError: () => void }) => {
+        options.onLoadError()
+        return sourceEvent
+      },
+    )
+
+    const partial = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(partial?.isDegraded).toBe(true)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
+
+    const recovered = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(recovered?.isDegraded).toBe(false)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 300, revalidate: 604_800, expire: 2_592_000 })
+  })
+
+  it('keeps rendered sports score data on the existing active cache policy', async () => {
+    mocks.sportsGroup.mockResolvedValue({ ...event, sports_teams: [{ name: 'Home' }] })
+    await loadEventPagePublicContentData(event.slug, 'en')
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
+  })
 })

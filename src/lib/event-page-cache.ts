@@ -1,3 +1,5 @@
+import type { Event } from '@/types'
+
 export const PUBLIC_EVENT_PAGE_CACHE_LIFE = {
   stale: 60,
   revalidate: 60,
@@ -14,6 +16,49 @@ export function isFinalEventPageStatus(status?: string) {
   return status === 'resolved' || status === 'archived'
 }
 
-export function getEventPageCacheLife(status?: string) {
-  return isFinalEventPageStatus(status) ? RESOLVED_EVENT_PAGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE
+const EVENT_PAGE_ON_CHANGE_CACHE_LIFE = {
+  stale: 60,
+  revalidate: Infinity,
+  expire: Infinity,
+} as const
+
+type EventPageCacheState = Pick<
+  Event,
+  | 'status'
+  | 'sports_event_id'
+  | 'sports_event_slug'
+  | 'sports_sport_slug'
+  | 'sports_series_slug'
+  | 'sports_section'
+  | 'sports_live'
+  | 'sports_ended'
+  | 'sports_teams'
+  | 'tags'
+>
+
+export function getEventPageCacheLife(event?: EventPageCacheState, isDegraded = false) {
+  if (!event || isDegraded) {
+    return PUBLIC_EVENT_PAGE_CACHE_LIFE
+  }
+
+  const isSports = Boolean(
+    event.sports_event_id ||
+    event.sports_event_slug ||
+    event.sports_sport_slug ||
+    event.sports_series_slug ||
+    event.sports_section ||
+    event.sports_live ||
+    event.sports_ended ||
+    event.sports_teams?.length ||
+    event.tags?.some((tag) => tag.slug === 'sports'),
+  )
+  const isFinal = isFinalEventPageStatus(event.status)
+
+  if (isSports) {
+    return isFinal ? RESOLVED_EVENT_PAGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE
+  }
+  if (isFinal) {
+    return { ...EVENT_PAGE_ON_CHANGE_CACHE_LIFE, stale: RESOLVED_EVENT_PAGE_CACHE_LIFE.stale }
+  }
+  return event.status === 'active' ? EVENT_PAGE_ON_CHANGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE
 }

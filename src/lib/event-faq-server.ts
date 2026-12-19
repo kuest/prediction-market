@@ -12,6 +12,7 @@ interface BuildTranslatedEventFaqItemsOptions {
   siteName: string
   locale: SupportedLocale
   commentsCount?: number | null
+  includeMarketSnapshot?: boolean
 }
 
 export async function buildTranslatedEventFaqItems({
@@ -19,6 +20,7 @@ export async function buildTranslatedEventFaqItems({
   siteName,
   locale,
   commentsCount,
+  includeMarketSnapshot,
 }: BuildTranslatedEventFaqItemsOptions): Promise<EventFaqItem[]> {
   const t = await getExtracted({ locale })
   const faqTranslator = createEventFaqTranslator({
@@ -260,6 +262,7 @@ export async function buildTranslatedEventFaqItems({
     event,
     siteName,
     commentsCount,
+    includeMarketSnapshot,
     translate: faqTranslator,
   })
 }

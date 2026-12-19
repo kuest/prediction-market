@@ -13,6 +13,7 @@ interface BuildEventFaqItemsOptions {
   event: Event
   siteName: string
   commentsCount?: number | null
+  includeMarketSnapshot?: boolean
   translate: EventFaqTranslator
 }
 
@@ -445,17 +446,26 @@ function buildWhatIsSiteAnswer(siteName: string, eventTitle: string, t: EventFaq
   })
 }
 
+const MARKET_SNAPSHOT_FAQ_IDS = new Set([
+  'what-is',
+  'trading-activity',
+  'current-odds',
+  'odds-reliability',
+  'price-meaning',
+])
+
 export function buildEventFaqItems({
   event,
   siteName,
   commentsCount,
+  includeMarketSnapshot = true,
   translate: t,
 }: BuildEventFaqItemsOptions): EventFaqItem[] {
   const lowVolume = event.volume < LOW_VOLUME_THRESHOLD
   const binaryEvent = isBinaryEvent(event)
   const primarySelection = resolvePrimarySelection(event, t)
 
-  return [
+  const items: EventFaqItem[] = [
     {
       id: 'what-is',
       question: t('whatIsQuestion', {
@@ -548,4 +558,5 @@ export function buildEventFaqItems({
       answer: buildWhatIsSiteAnswer(siteName, event.title, t),
     },
   ]
+  return includeMarketSnapshot ? items : items.filter((item) => !MARKET_SNAPSHOT_FAQ_IDS.has(item.id))
 }

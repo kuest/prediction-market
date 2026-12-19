@@ -68,7 +68,8 @@ async function CachedEventPageContent({ slug }: { slug: string }) {
     }),
   ])
 
-  cacheLife(getEventPageCacheLife(eventPageData?.event.status))
+  const cacheProfile = getEventPageCacheLife(eventPageData?.event, eventPageData?.isDegraded)
+  cacheLife(cacheProfile)
   if (!eventPageData) {
     notFound()
   }
@@ -77,6 +78,7 @@ async function CachedEventPageContent({ slug }: { slug: string }) {
     event: eventPageData.event,
     siteName: runtimeTheme.site.name,
     locale,
+    includeMarketSnapshot: cacheProfile.revalidate !== Infinity,
   })
 
   return (

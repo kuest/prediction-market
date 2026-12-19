@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render as renderWithProviders, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test'
 
 import type { Event } from '@/types'
 
-import { hoisted } from '../bun-test-helpers'
+import { hoisted, useFakeTimers, useRealTimers } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({ isMobile: false, chartProps: null as any, chartRequests: [] as string[] }))
 
@@ -38,6 +38,10 @@ function render(ui: React.ReactElement) {
   })
 }
 
+function navigationResponse(data: unknown, ok = true) {
+  return { ok, json: async () => data } as Response
+}
+
 describe('event chart section', () => {
   beforeEach(() => {
     mocks.isMobile = false
@@ -50,28 +54,104 @@ describe('event chart section', () => {
     act(() => useOrder.getState().reset())
   })
 
-  it('loads current navigation separately from a resolved event page', async () => {
-    const next = { id: 'next', slug: 'next', status: 'active' }
-    const closed = { ...singleEvent, slug: 'closed', status: 'resolved', series_slug: 'btc' } as Event
-    const current = {
-      id: closed.id,
-      slug: closed.slug,
-      status: closed.status,
-      end_date: null,
-      resolved_at: null,
-      created_at: '',
-      resolved_direction: null,
-    } as const
-    const fetchNavigation = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([next]))
+  it.each(['active', 'resolved'] as const)(
+    'loads current navigation separately from a %s event page',
+    async (status) => {
+      const next = { id: 'next', slug: 'next', status: 'active' }
+      const closed = { ...singleEvent, slug: 'closed', status, series_slug: 'btc' } as Event
+      const current = {
+        id: closed.id,
+        slug: closed.slug,
+        status: closed.status,
+        end_date: null,
+        resolved_at: null,
+        created_at: '',
+        resolved_direction: null,
+      } as const
+      const fetchNavigation = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([next]))
+      try {
+        render(<EventChartSection event={closed} seriesEvents={[current]} />)
+        await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([current, next]))
+        expect(fetchNavigation).toHaveBeenCalledWith(
+          '/api/events/series?eventSlug=closed&view=navigation',
+          expect.anything(),
+        )
+      } finally {
+        fetchNavigation.mockRestore()
+      }
+    },
+  )
+
+  it.each([
+    { name: 'no successor yet', firstResult: () => navigationResponse([]), closesIn: 100 },
+    { name: 'temporary server error', firstResult: () => navigationResponse([], false), closesIn: 100 },
+    { name: 'a long-running round', firstResult: () => navigationResponse([]), closesIn: 2_147_483_747 },
+  ])('refreshes open series navigation after $name', async ({ firstResult, closesIn }) => {
+    useFakeTimers()
+    const round = {
+      ...singleEvent,
+      slug: 'closing-round',
+      status: 'active',
+      series_slug: 'btc',
+      end_date: new Date(Date.now() + closesIn).toISOString(),
+    } as Event
+    const next = {
+      id: 'next',
+      slug: 'next-round',
+      status: 'active',
+      end_date: new Date(Date.now() + closesIn + 900_000).toISOString(),
+    }
+    const fetchNavigation = spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(navigationResponse([]))
+      .mockResolvedValueOnce(firstResult())
+      .mockResolvedValueOnce(navigationResponse([next]))
+    const view = render(<EventChartSection event={round} />)
+
     try {
-      render(<EventChartSection event={closed} seriesEvents={[current]} />)
-      await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([current, next]))
-      expect(fetchNavigation).toHaveBeenCalledWith(
-        '/api/events/series?eventSlug=closed&view=navigation',
-        expect.anything(),
-      )
+      await act(async () => {})
+      expect(fetchNavigation).toHaveBeenCalledTimes(1)
+      if (closesIn > 2_147_483_647) {
+        await act(async () => jest.advanceTimersByTime(2_147_483_647))
+        expect(fetchNavigation).toHaveBeenCalledTimes(1)
+        await act(async () => jest.advanceTimersByTime(100))
+      } else {
+        await act(async () => jest.advanceTimersByTime(closesIn))
+      }
+      expect(fetchNavigation).toHaveBeenCalledTimes(2)
+      await act(async () => jest.advanceTimersByTime(10_000))
+      await act(async () => jest.advanceTimersByTime(5))
+      expect(mocks.chartProps.seriesEvents).toEqual([next])
+      await act(async () => jest.advanceTimersByTime(90_000))
+      expect(fetchNavigation).toHaveBeenCalledTimes(3)
     } finally {
+      view.unmount()
       fetchNavigation.mockRestore()
+      useRealTimers()
+    }
+  })
+
+  it('stops retrying when the next round never appears', async () => {
+    useFakeTimers()
+    const round = {
+      ...singleEvent,
+      slug: 'missing-successor',
+      status: 'active',
+      series_slug: 'btc',
+      end_date: new Date(Date.now() + 100).toISOString(),
+    } as Event
+    const fetchNavigation = spyOn(globalThis, 'fetch').mockImplementation(async () => navigationResponse([]))
+    const view = render(<EventChartSection event={round} />)
+
+    try {
+      await act(async () => {})
+      for (const delay of [100, 10_000, 20_000, 40_000, 120_000]) {
+        await act(async () => jest.advanceTimersByTime(delay))
+      }
+      expect(fetchNavigation).toHaveBeenCalledTimes(5)
+    } finally {
+      view.unmount()
+      fetchNavigation.mockRestore()
+      useRealTimers()
     }
   })
 

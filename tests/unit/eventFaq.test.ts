@@ -352,4 +352,21 @@ describe('buildEventFaqItems', () => {
     expect(items[8]?.question).toBe('price-question-multi 86¢ "MAL"')
     expect(items[10]?.answer).toContain('1,238')
   })
+  it('omits live quote and volume claims from FAQs served by an on-change page', () => {
+    const items = buildEventFaqItems({
+      event: createEvent({ volume: 99_000 }),
+      siteName: 'Kuest',
+      includeMarketSnapshot: false,
+      translate: testFaqTranslator,
+    })
+    expect(items.map(({ id }) => id)).toEqual([
+      'how-to-trade',
+      'resolution',
+      'follow-without-trade',
+      'start-trading',
+      'close-time',
+      'traders-saying',
+      'what-is-site',
+    ])
+  })
 })

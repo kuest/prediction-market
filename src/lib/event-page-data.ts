@@ -8,7 +8,6 @@ import { loadMarketContextSettings } from '@/lib/ai/market-context-config'
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
 import { getEventPageCacheLife, isFinalEventPageStatus } from '@/lib/event-page-cache'
-import { selectInitialSeriesEvents } from '@/lib/event-series-navigation'
 import { resolveSportsEventGroupPayload } from '@/lib/sports-event-group'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
 import 'server-only'
@@ -18,6 +17,7 @@ export interface EventPageContentData {
   marketContextEnabled: boolean
   seriesEvents: EventSeriesEntry[]
   liveChartConfig: EventLiveChartConfig | null
+  isDegraded?: boolean
 }
 
 export interface EventPageShellData {
@@ -53,43 +53,6 @@ export async function getEventRouteBySlug(eventSlug: string) {
   return data
 }
 
-async function loadEventSeriesData(
-  seriesSlug: string,
-  includeNavigation: boolean,
-): Promise<Pick<EventPageContentData, 'seriesEvents' | 'liveChartConfig'>> {
-  if (!seriesSlug) {
-    return { seriesEvents: [], liveChartConfig: null }
-  }
-
-  const [seriesEventsResult, liveChartConfigResult] = await Promise.allSettled([
-    includeNavigation
-      ? EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
-      : Promise.resolve({ data: [], error: null }),
-    EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug, !includeNavigation),
-  ])
-
-  const seriesError =
-    seriesEventsResult.status === 'rejected' ? seriesEventsResult.reason : seriesEventsResult.value.error
-  const chartError =
-    liveChartConfigResult.status === 'rejected' ? liveChartConfigResult.reason : liveChartConfigResult.value.error
-  const seriesFailed = seriesEventsResult.status === 'rejected' || Boolean(seriesError)
-  const chartFailed = liveChartConfigResult.status === 'rejected' || Boolean(chartError)
-
-  if (seriesFailed) {
-    console.warn('Failed to load event series events:', seriesSlug, seriesError)
-  }
-  if (chartFailed) {
-    console.warn('Failed to load event live chart config:', seriesSlug, chartError)
-  }
-
-  return {
-    seriesEvents:
-      seriesEventsResult.status === 'fulfilled' && !seriesFailed ? (seriesEventsResult.value.data ?? []) : [],
-    liveChartConfig:
-      liveChartConfigResult.status === 'fulfilled' && !chartFailed ? (liveChartConfigResult.value.data ?? null) : null,
-  }
-}
-
 export async function loadEventPagePublicContentData(
   eventSlug: string,
   locale: SupportedLocale,
@@ -110,39 +73,51 @@ export async function loadEventPagePublicContentData(
     return null
   }
 
-  cacheLife(getEventPageCacheLife(rawEvent.status))
+  let isDegraded = false
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
+    onLoadError: () => {
+      isDegraded = true
+    },
   })
 
-  const seriesSlug = event.series_slug?.trim() ?? ''
-  const includeNavigation = !isFinalEventPageStatus(rawEvent.status)
-  const { seriesEvents: initialSeriesEvents, liveChartConfig } = await loadEventSeriesData(
-    seriesSlug,
-    includeNavigation,
-  )
-  let seriesEvents = initialSeriesEvents
-
-  if (seriesSlug && !seriesEvents.some((seriesEvent) => seriesEvent.slug === event.slug)) {
-    seriesEvents = [
-      {
-        id: event.id,
-        slug: event.slug,
-        status: event.status,
-        end_date: event.end_date,
-        resolved_at: event.resolved_at ?? null,
-        created_at: event.created_at,
-        resolved_direction: null,
-      },
-      ...seriesEvents,
-    ]
+  const seriesSlug = event.series_slug?.trim()
+  let liveChartConfig: EventLiveChartConfig | null = null
+  if (seriesSlug) {
+    try {
+      const config = await EventRepository.getLiveChartConfigBySeriesSlug(
+        seriesSlug,
+        isFinalEventPageStatus(rawEvent.status),
+      )
+      if (config.error) {
+        throw new Error(config.error)
+      }
+      liveChartConfig = config.data ?? null
+    } catch (error) {
+      isDegraded = true
+      console.warn('Failed to load event live chart config:', seriesSlug, error)
+    }
   }
 
+  cacheLife(getEventPageCacheLife(event, isDegraded))
   return {
     event,
     marketContextEnabled,
-    seriesEvents: selectInitialSeriesEvents(seriesEvents, event.slug),
+    seriesEvents: seriesSlug
+      ? [
+          {
+            id: event.id,
+            slug: event.slug,
+            status: event.status,
+            end_date: event.end_date,
+            resolved_at: event.resolved_at ?? null,
+            created_at: event.created_at,
+            resolved_direction: null,
+          },
+        ]
+      : [],
     liveChartConfig,
+    isDegraded,
   }
 }
 

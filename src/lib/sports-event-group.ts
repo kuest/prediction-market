@@ -11,6 +11,7 @@ import {
 interface ResolveSportsEventGroupPayloadOptions {
   userId?: string
   warningLabel?: string
+  onLoadError?: () => void
   resolveDisplayEvent?: (baseEvent: Event, eventsGroup: Event[]) => Event
 }
 
@@ -52,18 +53,23 @@ export async function resolveSportsEventGroupPayload(
     return event
   }
 
-  const { data: sportsEventsGroup, error } = await EventRepository.getSportsEventGroupBySlug(
-    event.slug,
-    options.userId ?? '',
-    locale,
-  )
-  if (error) {
-    console.warn(`Failed to load ${options.warningLabel ?? 'sports event group'}:`, error)
-    return event
-  }
-  if (!sportsEventsGroup || sportsEventsGroup.length <= 1) {
-    return event
-  }
+  try {
+    const { data: sportsEventsGroup, error } = await EventRepository.getSportsEventGroupBySlug(
+      event.slug,
+      options.userId ?? '',
+      locale,
+    )
+    if (error) {
+      throw new Error(error)
+    }
+    if (!sportsEventsGroup || sportsEventsGroup.length <= 1) {
+      return event
+    }
 
-  return mergeSportsEventGroupPayload(event, sportsEventsGroup, options.resolveDisplayEvent)
+    return mergeSportsEventGroupPayload(event, sportsEventsGroup, options.resolveDisplayEvent)
+  } catch (error) {
+    console.warn(`Failed to load ${options.warningLabel ?? 'sports event group'}:`, error)
+    options.onLoadError?.()
+    return event
+  }
 }
