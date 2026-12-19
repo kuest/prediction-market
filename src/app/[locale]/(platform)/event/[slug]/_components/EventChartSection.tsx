@@ -23,7 +23,6 @@ const EventLiveSeriesChart = dynamic(() => import('./EventLiveSeriesChart'), {
 })
 
 const MAX_TIMEOUT_MS = 2_147_483_647
-// Relative to the close, not to the last request. No polling outside this window.
 const ROLLOVER_ATTEMPT_OFFSETS_MS = [0, 10_000, 30_000, 70_000]
 
 interface EventChartSectionProps {

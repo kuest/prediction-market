@@ -54,7 +54,6 @@ export function getEventPageCacheLife(event?: EventPageCacheState, isDegraded = 
   )
   const isFinal = isFinalEventPageStatus(event.status)
 
-  // The sports scoreboard and grouped markets still consume the server snapshot.
   if (isSports) {
     return isFinal ? RESOLVED_EVENT_PAGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE
   }

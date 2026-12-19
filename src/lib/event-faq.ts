@@ -446,7 +446,6 @@ function buildWhatIsSiteAnswer(siteName: string, eventTitle: string, t: EventFaq
   })
 }
 
-// These answers embed quote or volume snapshots and must not be served as current from an on-change page.
 const MARKET_SNAPSHOT_FAQ_IDS = new Set([
   'what-is',
   'trading-activity',

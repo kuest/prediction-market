@@ -103,7 +103,6 @@ export async function loadEventPagePublicContentData(
   return {
     event,
     marketContextEnabled,
-    // Keep the current link available while the browser loads series navigation separately.
     seriesEvents: seriesSlug
       ? [
           {
