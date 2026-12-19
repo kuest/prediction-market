@@ -50,26 +50,51 @@ describe('event chart section', () => {
     act(() => useOrder.getState().reset())
   })
 
-  it('loads current navigation separately from a resolved event page', async () => {
-    const next = { id: 'next', slug: 'next', status: 'active' }
-    const closed = { ...singleEvent, slug: 'closed', status: 'resolved', series_slug: 'btc' } as Event
-    const current = {
-      id: closed.id,
-      slug: closed.slug,
-      status: closed.status,
-      end_date: null,
-      resolved_at: null,
-      created_at: '',
-      resolved_direction: null,
-    } as const
-    const fetchNavigation = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([next]))
+  it.each(['active', 'resolved'] as const)(
+    'loads current navigation separately from a %s event page',
+    async (status) => {
+      const next = { id: 'next', slug: 'next', status: 'active' }
+      const closed = { ...singleEvent, slug: 'closed', status, series_slug: 'btc' } as Event
+      const current = {
+        id: closed.id,
+        slug: closed.slug,
+        status: closed.status,
+        end_date: null,
+        resolved_at: null,
+        created_at: '',
+        resolved_direction: null,
+      } as const
+      const fetchNavigation = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([next]))
+      try {
+        render(<EventChartSection event={closed} seriesEvents={[current]} />)
+        await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([current, next]))
+        expect(fetchNavigation).toHaveBeenCalledWith(
+          '/api/events/series?eventSlug=closed&view=navigation',
+          expect.anything(),
+        )
+      } finally {
+        fetchNavigation.mockRestore()
+      }
+    },
+  )
+
+  it('refreshes series navigation at the close of the current round', async () => {
+    const round = {
+      ...singleEvent,
+      slug: 'closing-round',
+      status: 'active',
+      series_slug: 'btc',
+      end_date: new Date(Date.now() + 150).toISOString(),
+    } as Event
+    const next = { id: 'next', slug: 'next-round', status: 'active' }
+    const fetchNavigation = spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([next]))
+
     try {
-      render(<EventChartSection event={closed} seriesEvents={[current]} />)
-      await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([current, next]))
-      expect(fetchNavigation).toHaveBeenCalledWith(
-        '/api/events/series?eventSlug=closed&view=navigation',
-        expect.anything(),
-      )
+      render(<EventChartSection event={round} />)
+      await waitFor(() => expect(mocks.chartProps.seriesEvents).toEqual([next]))
+      expect(fetchNavigation).toHaveBeenCalledTimes(2)
     } finally {
       fetchNavigation.mockRestore()
     }
