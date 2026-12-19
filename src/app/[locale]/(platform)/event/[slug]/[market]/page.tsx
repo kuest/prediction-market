@@ -68,7 +68,7 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
     }),
   ])
 
-  cacheLife(getEventPageCacheLife(eventPageData?.event.status))
+  cacheLife(getEventPageCacheLife(eventPageData?.event))
   if (!eventPageData) {
     notFound()
   }

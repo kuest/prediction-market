@@ -110,10 +110,10 @@ export async function loadEventPagePublicContentData(
     return null
   }
 
-  cacheLife(getEventPageCacheLife(rawEvent.status))
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
   })
+  cacheLife(getEventPageCacheLife(event))
 
   const seriesSlug = event.series_slug?.trim() ?? ''
   const includeNavigation = !isFinalEventPageStatus(rawEvent.status)
