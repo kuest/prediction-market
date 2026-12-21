@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
+import { PLAYGROUND_REQUEST_HEADER, preparePlaygroundRequest } from '@/lib/openapi-playground-request'
+
 import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -31,12 +33,13 @@ describe('openapi proxy', () => {
       const proxyUrl = new URL('https://prediction.example/docs/api/proxy')
       proxyUrl.searchParams.set('url', target)
       proxyUrl.searchParams.set('method', 'GET')
-      const response = await POST(new Request(proxyUrl, { method: 'POST' }))
+      const response = await POST(new Request(proxyUrl, preparePlaygroundRequest({ method: 'POST' })))
 
       const [upstreamUrl, options] = mocks.fetch.mock.calls[0] as [string, RequestInit]
       const parsedUrl = new URL(upstreamUrl)
       expect(options.method).toBe('GET')
       expect(options.body).toBeUndefined()
+      expect(new Headers(options.headers).has(PLAYGROUND_REQUEST_HEADER)).toBe(false)
       expect(parsedUrl.searchParams.get('limit')).toBe('20')
       expect(parsedUrl.searchParams.get('offset')).toBe('0')
       expect(parsedUrl.searchParams.get('ascending')).toBe('false')
@@ -56,7 +59,7 @@ describe('openapi proxy', () => {
     stubGlobal('fetch', mocks.fetch)
     const response = await POST(
       new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=CONNECT', {
-        method: 'POST',
+        ...preparePlaygroundRequest({ method: 'POST' }),
       }),
     )
 
@@ -70,13 +73,43 @@ describe('openapi proxy', () => {
     const response = await POST(
       new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=POST', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', [PLAYGROUND_REQUEST_HEADER]: '1' },
         body: '{"value":1}',
       }),
     )
 
     const options = mocks.fetch.mock.calls[0]?.[1] as RequestInit
     expect(options.method).toBe('POST')
+    expect(new TextDecoder().decode(options.body as ArrayBuffer)).toBe('{"value":1}')
+    expect(response.status).toBe(200)
+  })
+
+  it.each(['PUT', 'PATCH', 'DELETE'])('rejects a cross-site form POST overriding the method to %s', async (method) => {
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request(`https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=${method}`, {
+        method: 'POST',
+        headers: { origin: 'https://attacker.example', 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'value=1',
+      }),
+    )
+
+    expect(response.status).toBe(403)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['PUT', 'PATCH', 'DELETE'])('forwards a playground %s request with its body', async (method) => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ ok: true }))
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request(`https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=${method}`, {
+        ...preparePlaygroundRequest({ method: 'POST', headers: { 'content-type': 'application/json' } }),
+        body: '{"value":1}',
+      }),
+    )
+
+    const options = mocks.fetch.mock.calls[0]?.[1] as RequestInit
+    expect(options.method).toBe(method)
     expect(new TextDecoder().decode(options.body as ArrayBuffer)).toBe('{"value":1}')
     expect(response.status).toBe(200)
   })

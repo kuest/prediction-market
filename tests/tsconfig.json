@@ -1,3 +1,17 @@
 {
-  "extends": "../tsconfig.test.json"
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "include": [
+    "../next-env.d.ts",
+    "../.next/types/**/*.ts",
+    "../.next/dev/types/**/*.ts",
+    "../src/**/*.ts",
+    "../src/**/*.tsx",
+    "**/*.ts",
+    "**/*.tsx",
+    "../playwright.config.ts"
+  ],
+  "exclude": ["../node_modules"]
 }
