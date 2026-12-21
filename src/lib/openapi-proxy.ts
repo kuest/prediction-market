@@ -1,3 +1,4 @@
+import { PLAYGROUND_REQUEST_HEADER } from '@/lib/openapi-playground-request'
 import { isJsonContentType } from '@/lib/openapi-playground-result'
 import { OPENAPI_SERVER_URLS } from '@/lib/openapi-servers'
 import resolveSiteUrl from '@/lib/site-url'
@@ -78,6 +79,7 @@ async function proxy(request: Request): Promise<Response> {
   }
 
   const requestHeaders = new Headers(request.headers)
+  requestHeaders.delete(PLAYGROUND_REQUEST_HEADER)
   requestHeaders.delete('content-length')
   requestHeaders.delete('cookie')
   requestHeaders.delete('cookie2')
@@ -85,7 +87,14 @@ async function proxy(request: Request): Promise<Response> {
   requestHeaders.delete('origin')
   requestHeaders.set('accept-encoding', 'identity')
 
-  const method = request.method.toUpperCase()
+  const requestedMethod = request.method === 'POST' ? proxyRequestUrl.searchParams.get('method') : null
+  if (requestedMethod !== null && request.headers.get(PLAYGROUND_REQUEST_HEADER) !== '1') {
+    return toProxyError('[Proxy] Missing playground request header.', 403)
+  }
+  const method = (requestedMethod ?? request.method).toUpperCase()
+  if (!['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'].includes(method)) {
+    return toProxyError('[Proxy] Unsupported request method.', 400)
+  }
   const canHaveBody = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
 
   try {

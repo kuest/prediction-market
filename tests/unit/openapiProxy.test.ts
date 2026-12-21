@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
+import { PLAYGROUND_REQUEST_HEADER, preparePlaygroundRequest } from '@/lib/openapi-playground-request'
+
 import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -9,6 +11,7 @@ const mocks = hoisted(() => ({
 void mock.module('@/lib/openapi-servers', () => ({
   OPENAPI_SERVER_URLS: {
     dataApi: 'https://data-api.kuest.com',
+    gamma: 'https://gamma-api.kuest.com',
   },
 }))
 
@@ -16,9 +19,101 @@ void mock.module('@/lib/site-url', () => ({
   default: mock(() => 'https://prediction.example'),
 }))
 
-const { GET } = await import('@/lib/openapi-proxy')
+const { GET, POST } = await import('@/lib/openapi-proxy')
 
 describe('openapi proxy', () => {
+  it('forwards a playground POST as a Gamma GET with the configured creator', async () => {
+    const previousSiteUrl = process.env.SITE_URL
+    process.env.SITE_URL = 'https://prediction.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json([{ id: 'market' }]))
+    stubGlobal('fetch', mocks.fetch)
+
+    try {
+      const target = 'https://gamma-api.kuest.com/markets?limit=20&offset=0&ascending=false&creator=other.example'
+      const proxyUrl = new URL('https://prediction.example/docs/api/proxy')
+      proxyUrl.searchParams.set('url', target)
+      proxyUrl.searchParams.set('method', 'GET')
+      const response = await POST(new Request(proxyUrl, preparePlaygroundRequest({ method: 'POST' })))
+
+      const [upstreamUrl, options] = mocks.fetch.mock.calls[0] as [string, RequestInit]
+      const parsedUrl = new URL(upstreamUrl)
+      expect(options.method).toBe('GET')
+      expect(options.body).toBeUndefined()
+      expect(new Headers(options.headers).has(PLAYGROUND_REQUEST_HEADER)).toBe(false)
+      expect(parsedUrl.searchParams.get('limit')).toBe('20')
+      expect(parsedUrl.searchParams.get('offset')).toBe('0')
+      expect(parsedUrl.searchParams.get('ascending')).toBe('false')
+      expect(parsedUrl.searchParams.get('creator')).toBe('prediction.example')
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toEqual([{ id: 'market' }])
+    } finally {
+      if (previousSiteUrl === undefined) {
+        delete process.env.SITE_URL
+      } else {
+        process.env.SITE_URL = previousSiteUrl
+      }
+    }
+  })
+
+  it('rejects unsupported playground methods', async () => {
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=CONNECT', {
+        ...preparePlaygroundRequest({ method: 'POST' }),
+      }),
+    )
+
+    expect(response.status).toBe(400)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it('forwards the body for a playground POST request', async () => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ ok: true }))
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request('https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=POST', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [PLAYGROUND_REQUEST_HEADER]: '1' },
+        body: '{"value":1}',
+      }),
+    )
+
+    const options = mocks.fetch.mock.calls[0]?.[1] as RequestInit
+    expect(options.method).toBe('POST')
+    expect(new TextDecoder().decode(options.body as ArrayBuffer)).toBe('{"value":1}')
+    expect(response.status).toBe(200)
+  })
+
+  it.each(['PUT', 'PATCH', 'DELETE'])('rejects a cross-site form POST overriding the method to %s', async (method) => {
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request(`https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=${method}`, {
+        method: 'POST',
+        headers: { origin: 'https://attacker.example', 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'value=1',
+      }),
+    )
+
+    expect(response.status).toBe(403)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['PUT', 'PATCH', 'DELETE'])('forwards a playground %s request with its body', async (method) => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ ok: true }))
+    stubGlobal('fetch', mocks.fetch)
+    const response = await POST(
+      new Request(`https://prediction.example/docs/api/proxy?url=https://data-api.kuest.com&method=${method}`, {
+        ...preparePlaygroundRequest({ method: 'POST', headers: { 'content-type': 'application/json' } }),
+        body: '{"value":1}',
+      }),
+    )
+
+    const options = mocks.fetch.mock.calls[0]?.[1] as RequestInit
+    expect(options.method).toBe(method)
+    expect(new TextDecoder().decode(options.body as ArrayBuffer)).toBe('{"value":1}')
+    expect(response.status).toBe(200)
+  })
+
   afterEach(() => {
     unstubAllGlobals()
     mocks.fetch.mockReset()

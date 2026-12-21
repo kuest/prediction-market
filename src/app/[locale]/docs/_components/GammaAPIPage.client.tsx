@@ -8,6 +8,7 @@ import { useEffect, useMemo } from 'react'
 import { OpenAPIPlaygroundResult } from '@/app/[locale]/docs/_components/OpenAPIPlaygroundResult'
 import { Input } from '@/components/ui/input'
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
+import { preparePlaygroundRequest } from '@/lib/openapi-playground-request'
 
 function resolveCreatorHostname(siteUrl: string | undefined): string {
   const raw = siteUrl?.trim()
@@ -152,6 +153,7 @@ function GammaParameterField({ fieldName, param }: { fieldName: (string | number
 
 export default createOpenAPIPage({
   playground: {
+    fetchOptions: { onRequestInit: preparePlaygroundRequest },
     components: {
       ResultDisplay: OpenAPIPlaygroundResult,
     },
