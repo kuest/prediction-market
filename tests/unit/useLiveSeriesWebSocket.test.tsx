@@ -194,6 +194,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('clears a discontinuous stream and reconnects for a snapshot', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const { socket, result, unmount } = mountHook()
     act(() => socket.emitMessage({ symbol: 'BTC', value: 100, timestamp: now }))
     act(() =>
@@ -217,6 +218,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('does not retry unsupported feeds or retain their live prices', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const { socket, result, unmount } = mountHook()
     act(() => socket.emitMessage({ symbol: 'BTC', value: 100, timestamp: now }))
     act(() => socket.emitRawMessage('{"op":"error","code":"bad_filter","channel":"price.crypto"}'))
@@ -255,6 +257,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('keeps the price connection alive with application heartbeats', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const { socket, unmount } = mountHook()
 
     act(() => {
@@ -268,6 +271,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('reconnects a stale price stream even when the socket still answers PONG', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     jest.setSystemTime(now)
     const { result, socket, unmount } = mountHook()
 
@@ -293,6 +297,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('keeps the heartbeat and socket when a healthy stream becomes visible again', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const { socket, unmount } = mountHook()
 
     expect(jest.getTimerCount()).toBe(2)
@@ -626,6 +631,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('restores an equal-watermark snapshot after a second return without regressing the saved price', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     let isHidden = false
     const hiddenSpy = spyOnAccessor(document, 'hidden', 'get').mockImplementation(() => isHidden)
     const { result, socket, unmount } = mountHook()
@@ -755,6 +761,7 @@ describe('useLiveSeriesWebSocket', () => {
 
   it('coalesces resumed ticks on repeated returns without replaying hidden prices', () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     let isHidden = false
     const hiddenSpy = spyOnAccessor(document, 'hidden', 'get').mockImplementation(() => isHidden)
     const { result, socket: initialSocket, unmount } = mountHook()

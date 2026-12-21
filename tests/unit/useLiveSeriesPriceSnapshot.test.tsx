@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 
 import type { EventLiveChartConfig } from '@/types'
 
@@ -220,6 +220,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
 
   it('retries five seconds after a new window starts until its opening price is available', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventStartTimestamp = now
     const eventEndTimestamp = eventStartTimestamp + 5 * 60 * 1000
     const fetchMock = mock()
@@ -277,6 +278,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
 
   it('keeps checking a delayed HOOD event reference after the usual two-minute window', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventStartTimestamp = now - 3 * 60_000
     const eventEndTimestamp = now + 6 * 60 * 60_000
     function snapshot(openingPrice: number | null) {
@@ -336,6 +338,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
     [60, 'pyth'],
   ] as const)('keeps checking a %s-minute %s close until available', async (minutes, source) => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventEndTimestamp = now + 10_000
     function snapshot(closingPrice: number | null) {
       return {
@@ -384,6 +387,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
 
   it('keeps checking HOOD after a non-canonical close until the event close arrives', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventEndTimestamp = now + 10_000
     const eventStartTimestamp = eventEndTimestamp - 390 * 60_000
     function snapshot(closingPrice: number | null, eventWindowEndMs = eventEndTimestamp) {
@@ -442,6 +446,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
 
   it('keeps checking a closed GOLD round until the canonical close arrives', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventEndTimestamp = now + 10_000
     const eventStartTimestamp = eventEndTimestamp - 450 * 60_000
     function snapshot(closingPrice: number | null, isEventClosed: boolean) {
@@ -509,6 +514,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
 
   it('keeps checking GOLD after a delayed close without an immediate duplicate request', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventEndTimestamp = now - 60 * 60_000
     const eventStartTimestamp = eventEndTimestamp - 450 * 60_000
     function snapshot(closingPrice: number | null) {
@@ -559,6 +565,7 @@ describe('useLiveSeriesPriceSnapshot', () => {
   })
   it('keeps polling a delayed daily Chainlink close beyond five minutes and stops when available', async () => {
     useFakeTimers()
+    spyOn(Date, 'now').mockImplementation(() => now)
     const eventEndTimestamp = now - 10 * 60_000
     const eventStartTimestamp = eventEndTimestamp - 24 * 60 * 60_000
     function snapshot(closingPrice: number | null) {
