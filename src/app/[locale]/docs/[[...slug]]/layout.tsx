@@ -51,21 +51,21 @@ export default async function Layout({ children }: DocsSlugLayoutProps) {
       }}
       sidebar={{
         prefetch: true,
-        tabs: [
-          {
-            title: 'Documentation',
-            description: 'For Users',
-            url: '/docs',
-            icon: <BookOpenIcon className="size-4" />,
-          },
-          {
-            title: 'API Reference',
-            description: 'For Developers',
-            url: '/docs/api-reference',
-            icon: <SquareTerminalIcon className="size-4" />,
-          },
-        ],
       }}
+      tabs={[
+        {
+          title: 'Documentation',
+          description: 'For Users',
+          url: '/docs',
+          icon: <BookOpenIcon className="size-4" />,
+        },
+        {
+          title: 'API Reference',
+          description: 'For Developers',
+          url: '/docs/api-reference',
+          icon: <SquareTerminalIcon className="size-4" />,
+        },
+      ]}
       tree={source.pageTree}
       themeSwitch={{
         mode: 'light-dark-system',
