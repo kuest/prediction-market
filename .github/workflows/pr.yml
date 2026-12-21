@@ -22,7 +22,6 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bunx --no-install knip
-      - run: bunx --no-install --bun fumadocs-mdx docs.config.ts
       - run: bunx --no-install --bun next typegen
       - run: bun lint --no-script --type-aware --type-check . '!tests/**'
       - run: bun lint --no-script --no-type-aware tests

@@ -18,7 +18,7 @@ const config: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   typedRoutes: true,
-  transpilePackages: process.env.VERCEL_ENV ? ['@sentry/nextjs'] : undefined,
+  transpilePackages: ['@sentry/nextjs'],
   reactStrictMode: false,
   reactCompiler: true,
   compress: false,
