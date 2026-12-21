@@ -1,12 +1,5 @@
 export type SportsEventMarketViewKey =
-  | 'gameLines'
-  | 'exactScore'
-  | 'goalscorers'
-  | 'halves'
-  | 'corners'
-  | 'goals'
-  | 'assists'
-  | 'shots'
+  'gameLines' | 'exactScore' | 'goalscorers' | 'halves' | 'corners' | 'goals' | 'assists' | 'shots'
 
 export const SPORTS_EVENT_MARKET_VIEW_LABELS: Record<SportsEventMarketViewKey, string> = {
   gameLines: 'Game Lines',

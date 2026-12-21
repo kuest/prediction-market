@@ -19,7 +19,7 @@ import {
 import OgImage from '@/app/api/og/_components/OgImage'
 import { normalizeOgText, resolveOgThemePrimaryColor } from '@/app/api/og/_utils'
 import { resolveSupportedLocale } from '@/i18n/locales'
-import { formatSignedCurrency, formatCurrency as formatUsdCurrency, truncateAddress } from '@/lib/formatters'
+import { formatCurrency as formatUsdCurrency, formatSignedCurrency, truncateAddress } from '@/lib/formatters'
 import { resolveTrustedOgImageSource } from '@/lib/og-image-security'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'

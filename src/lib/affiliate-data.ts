@@ -23,8 +23,7 @@ export interface AffiliateDataError {
 }
 
 export type AffiliateDataResult =
-  | { success: true; data: FormattedAffiliateSettings }
-  | { success: false; error: AffiliateDataError }
+  { success: true; data: FormattedAffiliateSettings } | { success: false; error: AffiliateDataError }
 
 export async function fetchAffiliateSettingsFromAPI(): Promise<AffiliateDataResult> {
   try {

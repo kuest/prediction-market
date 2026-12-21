@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test'
 
 const STORAGE_ENV_KEYS = [
   'SUPABASE_URL',

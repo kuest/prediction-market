@@ -5,8 +5,8 @@ import { useExtracted } from 'next-intl'
 
 import {
   formatCurrencyValue,
-  getOutcomeBadgeColorClassName,
   getLatestPrice,
+  getOutcomeBadgeColorClassName,
   getValue,
 } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import EventIconImage from '@/components/EventIconImage'

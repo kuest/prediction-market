@@ -45,8 +45,7 @@ interface SidebarIconAsset {
 interface CategorySidebarRenderLinkItem extends PlatformCategorySidebarLinkItem {}
 
 type CategorySidebarRenderItem =
-  | CategorySidebarRenderLinkItem
-  | Extract<PlatformCategorySidebarItem, { type: 'divider' }>
+  CategorySidebarRenderLinkItem | Extract<PlatformCategorySidebarItem, { type: 'divider' }>
 
 const sidebarIconAssets: Partial<Record<PlatformCategorySidebarIconKey, SidebarIconAsset>> = {
   'all-grid': {

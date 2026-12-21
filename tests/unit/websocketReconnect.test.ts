@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock, jest } from 'bun:test'
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test'
 
 import {
   closeWebSocketWhenReady,

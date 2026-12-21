@@ -34,8 +34,8 @@ import {
 } from '@/lib/community-auth'
 import {
   COMMUNITY_FOLLOW_STATUS_BATCH_LIMIT,
-  CommunityFollowRequestError,
   communityFollowQueryKeys,
+  CommunityFollowRequestError,
   fetchCommunityFollowStatuses,
   setCommunityFollow,
 } from '@/lib/community-follows'

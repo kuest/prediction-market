@@ -17,11 +17,11 @@ import { LOCALE_LABELS } from '@/i18n/locales'
 import { loadOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
 import { requestOpenRouterCompletion } from '@/lib/ai/openrouter'
 import {
-  events as eventsTable,
   event_translations as eventTranslationsTable,
+  events as eventsTable,
   jobs as jobsTable,
-  tags as tagsTable,
   tag_translations as tagTranslationsTable,
+  tags as tagsTable,
 } from '@/lib/db/schema'
 import { db } from '@/lib/drizzle'
 import { buildCronJsonResponse, handleCronRoute } from '@/lib/sync/cron-route'

@@ -1,2 +1,4 @@
 bunx --no-install knip
-bunx --no-install lint-staged
+bun lint --no-script --staged --fix --type-aware --type-check --ignore-pattern 'tests/**' --no-error-on-unmatched-pattern
+bun lint --no-script --staged --fix --no-type-aware --no-error-on-unmatched-pattern 'tests/**/*.{ts,tsx}'
+bun fmt --no-script --staged

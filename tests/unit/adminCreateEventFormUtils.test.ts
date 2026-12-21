@@ -21,8 +21,8 @@ import {
   createInitialForm,
   isBigIntSerializationError,
   mapSignatureFlowErrorForUser,
-  resolveMarketConfigUsdcToken,
   resolveCustomSportsSlugMode,
+  resolveMarketConfigUsdcToken,
 } from '@/app/[locale]/admin/events/calendar/_components/admin-create-event-form-utils'
 import { buildStepErrors } from '@/app/[locale]/admin/events/calendar/_components/admin-create-event-form-validation'
 import { createInitialAdminSportsForm } from '@/lib/admin-sports-create'

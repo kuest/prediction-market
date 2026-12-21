@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 
 import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 

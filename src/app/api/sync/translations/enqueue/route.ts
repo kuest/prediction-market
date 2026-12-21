@@ -15,11 +15,11 @@ import {
 } from '@/i18n/locale-settings'
 import { loadOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
 import {
-  events as eventsTable,
   event_translations as eventTranslationsTable,
+  events as eventsTable,
   jobs as jobsTable,
-  tags as tagsTable,
   tag_translations as tagTranslationsTable,
+  tags as tagsTable,
 } from '@/lib/db/schema'
 import { db } from '@/lib/drizzle'
 import { buildCronJsonResponse, handleCronRoute } from '@/lib/sync/cron-route'

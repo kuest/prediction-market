@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn, jest } from 'bun:test'
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 
 import { POST as loadBooks } from '@/app/api/arbitrage/books/route'
 import { GET as loadMarketInfo } from '@/app/api/arbitrage/market-info/route'

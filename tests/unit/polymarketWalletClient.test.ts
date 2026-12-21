@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn, jest } from 'bun:test'
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 
 import { syncPolymarketWallet } from '@/lib/polymarket-wallet-client'
 import { usePolymarketWallet } from '@/stores/usePolymarketWallet'

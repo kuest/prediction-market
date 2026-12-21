@@ -3,14 +3,7 @@ import { slugifyText } from '@/lib/slug'
 export type EventCreationMode = 'single' | 'recurring'
 export type EventCreationStatus = 'draft' | 'scheduled' | 'running' | 'deployed' | 'failed' | 'canceled'
 export type EventCreationRecurrenceUnit =
-  | 'minute'
-  | 'hour'
-  | 'day'
-  | 'week'
-  | 'month'
-  | 'quarter'
-  | 'semiannual'
-  | 'year'
+  'minute' | 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'semiannual' | 'year'
 
 export interface EventCreationAssetRef {
   storagePath: string

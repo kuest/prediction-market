@@ -555,6 +555,8 @@ async function resolveSeriesTargetsBySlug(seriesSlugs: string[]) {
   return targetBySeriesSlug
 }
 
+// The function's return type is used by ResolvedEventTarget.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 async function resolveEventTarget(eventId: string | null) {
   if (!eventId?.trim()) {
     return null

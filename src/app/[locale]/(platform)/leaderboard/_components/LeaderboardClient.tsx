@@ -21,8 +21,8 @@ import {
   fetchLeaderboardUserEntry,
   LEADERBOARD_GC_TIME,
   LEADERBOARD_STALE_TIME,
-  PAGE_SIZE,
   normalizeWalletAddress,
+  PAGE_SIZE,
   resolveLeaderboardApiUrl,
   resolveLeaderboardProxyWallet,
 } from '@/app/[locale]/(platform)/leaderboard/_utils/leaderboardApi'

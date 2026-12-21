@@ -1,14 +1,7 @@
 import { formatCentsLabel, formatPercent } from '@/lib/formatters'
 
 export type OddsFormat =
-  | 'price'
-  | 'american'
-  | 'decimal'
-  | 'fractional'
-  | 'percentage'
-  | 'indonesian'
-  | 'hongkong'
-  | 'malaysian'
+  'price' | 'american' | 'decimal' | 'fractional' | 'percentage' | 'indonesian' | 'hongkong' | 'malaysian'
 
 export const ODDS_FORMAT_OPTIONS: Array<{ value: OddsFormat; label: string }> = [
   { value: 'price', label: 'Price' },

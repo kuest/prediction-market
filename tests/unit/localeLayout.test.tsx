@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 
-import { beforeEach, describe, expect, it, mock, jest } from 'bun:test'
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import { Suspense } from 'react'
 
 import { hoisted } from '../bun-test-helpers'

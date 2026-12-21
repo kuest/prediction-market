@@ -44,8 +44,8 @@ import {
   ESCROW_CAMPAIGN_STATUS,
   getEffectiveCampaignStatus,
   MARKET_MAKER_ESCROW_ABI,
-  resolutionDecisionForHash,
   resolutionDecisionCodeForHash,
+  resolutionDecisionForHash,
 } from '@/lib/market-maker-escrow'
 import { POLYGON_MAINNET_CHAIN_ID } from '@/lib/network'
 import { cn } from '@/lib/utils'

@@ -4,11 +4,11 @@ import {
   clearMeldPendingCheckout,
   ensureMeldPendingCheckout,
   getMeldPendingCheckout,
+  isMeldCheckoutId,
+  isMeldCheckoutReturnMessage,
   listMeldPendingCheckouts,
   MELD_CHECKOUT_PENDING_TTL_MS,
   persistMeldPendingCheckout,
-  isMeldCheckoutId,
-  isMeldCheckoutReturnMessage,
 } from '@/lib/payments/meld-return-channel'
 
 const checkoutIdA = '123e4567-e89b-12d3-a456-426614174000'

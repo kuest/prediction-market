@@ -1,7 +1,7 @@
 import type { RenderHookResult } from '@testing-library/react'
 
 import { act, renderHook } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, spyOn, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test'
 
 import { useLocationHash } from '@/hooks/useLocationHash'
 

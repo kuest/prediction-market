@@ -2,7 +2,7 @@
 
 import type { Route } from 'next'
 
-import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query'
+import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query'
 import { SquareArrowOutUpRightIcon } from 'lucide-react'
 import { useExtracted } from 'next-intl'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -25,11 +25,11 @@ import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
 import { Link, useRouter } from '@/i18n/navigation'
 import { filterActivitiesByMinAmount } from '@/lib/activity/filter'
 import {
-  GLOBAL_ACTIVITY_PAGE_SIZE,
   getNextGlobalActivityPageParam,
-  mergeGlobalActivityItems,
+  GLOBAL_ACTIVITY_PAGE_SIZE,
   type GlobalActivityItem,
   type GlobalActivityPage,
+  mergeGlobalActivityItems,
 } from '@/lib/activity/global'
 import { PUBLIC_ALLOWED_MARKET_CREATORS_PATH } from '@/lib/allowed-market-creators'
 import { MICRO_UNIT } from '@/lib/constants'
