@@ -85,7 +85,11 @@ async function proxy(request: Request): Promise<Response> {
   requestHeaders.delete('origin')
   requestHeaders.set('accept-encoding', 'identity')
 
-  const method = request.method.toUpperCase()
+  const requestedMethod = request.method === 'POST' ? proxyRequestUrl.searchParams.get('method') : null
+  const method = (requestedMethod ?? request.method).toUpperCase()
+  if (!['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'].includes(method)) {
+    return toProxyError('[Proxy] Unsupported request method.', 400)
+  }
   const canHaveBody = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
 
   try {
