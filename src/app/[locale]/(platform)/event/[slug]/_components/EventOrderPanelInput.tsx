@@ -246,6 +246,8 @@ export default function EventOrderPanelInput({
       )}
 
       <div className={cn('mb-3 flex gap-2', isMobile ? 'justify-center' : 'justify-end')}>
+        {/* The input ref is accessed only by the buttons' click handlers. */}
+        {/* eslint-disable-next-line react-hooks/refs */}
         {renderActionButtons()}
         <Button
           type="button"

@@ -19,13 +19,13 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bunx --no-install knip
       - run: bunx --no-install --bun fumadocs-mdx docs.config.ts
       - run: bunx --no-install --bun next typegen
-      - run: bunx --no-install oxlint . --ignore-pattern 'tests/**'
-      - run: bunx --no-install oxlint --config .oxlintrc.tests.json tests
+      - run: bun lint --no-script --type-aware --type-check . '!tests/**'
+      - run: bun lint --no-script --no-type-aware tests
       - run: bun fmt --check
 
   unit:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun run test
 
@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun run build
 

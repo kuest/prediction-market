@@ -1,2 +1,3 @@
 bunx --no-install knip
 bunx --no-install lint-staged
+bun fmt --no-script --staged

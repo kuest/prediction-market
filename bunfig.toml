@@ -5,3 +5,237 @@ linker = "hoisted"
 
 [test]
 preload = ["./tests/bun-test.setup.ts"]
+
+[lint]
+plugins = ["eslint-plugin-react-you-might-not-need-an-effect"]
+ignorePatterns = [
+  ".next/**",
+  ".source/**",
+  "build/**",
+  "coverage/**",
+  "node_modules/**",
+  "out/**",
+  "playwright-report/**",
+  "test-results/**",
+  "next-env.d.ts",
+]
+
+[lint.categories]
+# Bun's categories include more plugins than the previous Oxlint configuration.
+all = "off"
+
+[lint.rules]
+# Preserve the rules selected by Oxlint 1.96's correctness category and plugins.
+# Bun 1.5 does not support the previous jsdoc rules.
+"no-useless-assignment" = "off"
+"constructor-super" = "error"
+"curly" = ["error", "all"]
+"for-direction" = "error"
+"func-style" = ["error", "declaration", { "allowArrowFunctions" = false }]
+"getter-return" = "error"
+"no-async-promise-executor" = "error"
+"no-caller" = "error"
+"no-class-assign" = "error"
+"no-compare-neg-zero" = "error"
+"no-cond-assign" = "error"
+"no-console" = "off"
+"no-const-assign" = "error"
+"no-constant-binary-expression" = "error"
+"no-constant-condition" = "error"
+"no-control-regex" = "error"
+"no-debugger" = "error"
+"no-delete-var" = "error"
+"no-dupe-class-members" = "error"
+"no-dupe-else-if" = "error"
+"no-dupe-keys" = "error"
+"no-duplicate-case" = "error"
+"no-empty-character-class" = "error"
+"no-empty-pattern" = "error"
+"no-empty-static-block" = "error"
+"no-eval" = "error"
+"no-ex-assign" = "error"
+"no-extra-boolean-cast" = "error"
+"no-func-assign" = "error"
+"no-global-assign" = "error"
+"no-import-assign" = "error"
+"no-invalid-regexp" = "error"
+"no-irregular-whitespace" = "error"
+"no-iterator" = "error"
+"no-loss-of-precision" = "error"
+"no-misleading-character-class" = "error"
+"no-new-native-nonconstructor" = "error"
+"no-nonoctal-decimal-escape" = "error"
+"no-obj-calls" = "error"
+"no-self-assign" = "error"
+"no-setter-return" = "error"
+"no-shadow-restricted-names" = "error"
+"no-sparse-arrays" = "error"
+"no-this-before-super" = "error"
+"no-unassigned-vars" = "error"
+"no-unreachable" = "error"
+"no-unsafe-finally" = "error"
+"no-unsafe-negation" = "error"
+"no-unsafe-optional-chaining" = "error"
+"no-unused-expressions" = "error"
+"no-unused-labels" = "error"
+"no-unused-private-class-members" = "error"
+"no-unused-vars" = "error"
+"no-useless-backreference" = "error"
+"no-useless-catch" = "error"
+"no-useless-escape" = "off"
+"no-useless-rename" = "error"
+"no-with" = "error"
+"prefer-arrow-callback" = ["error", { "allowNamedFunctions" = true }]
+"require-yield" = "error"
+"use-isnan" = "error"
+"valid-typeof" = "error"
+"import/default" = "error"
+"import/namespace" = "off"
+"@next/next/google-font-display" = "warn"
+"@next/next/google-font-preconnect" = "warn"
+"@next/next/inline-script-id" = "error"
+"@next/next/next-script-for-ga" = "warn"
+"@next/next/no-assign-module-variable" = "error"
+"@next/next/no-async-client-component" = "warn"
+"@next/next/no-before-interactive-script-outside-document" = "warn"
+"@next/next/no-css-tags" = "warn"
+"@next/next/no-document-import-in-page" = "error"
+"@next/next/no-duplicate-head" = "error"
+"@next/next/no-head-element" = "warn"
+"@next/next/no-head-import-in-document" = "error"
+"@next/next/no-html-link-for-pages" = "error"
+"@next/next/no-img-element" = "warn"
+"@next/next/no-page-custom-font" = "warn"
+"@next/next/no-script-component-in-head" = "error"
+"@next/next/no-styled-jsx-in-document" = "warn"
+"@next/next/no-sync-scripts" = "error"
+"@next/next/no-title-in-document-head" = "warn"
+"@next/next/no-typos" = "warn"
+"@next/next/no-unwanted-polyfillio" = "warn"
+"oxc/bad-array-method-on-arguments" = "error"
+"oxc/bad-char-at-comparison" = "error"
+"oxc/bad-comparison-sequence" = "error"
+"oxc/bad-match-all-arg" = "error"
+"oxc/bad-min-max-func" = "error"
+"oxc/bad-object-literal-comparison" = "error"
+"oxc/bad-replace-all-arg" = "error"
+"oxc/const-comparisons" = "error"
+"oxc/double-comparisons" = "error"
+"oxc/erasing-op" = "error"
+"oxc/missing-throw" = "error"
+"oxc/number-arg-out-of-range" = "error"
+"oxc/only-used-in-recursion" = "error"
+"oxc/uninvoked-array-callback" = "error"
+"react/error-boundaries" = "error"
+"react/exhaustive-deps" = "warn"
+"react/forward-ref-uses-ref" = "error"
+"react/globals" = "error"
+"react/immutability" = "error"
+"react/incompatible-library" = "error"
+"react/jsx-key" = "error"
+"react/jsx-no-duplicate-props" = "error"
+"react/jsx-no-undef" = "error"
+"react/jsx-props-no-spread-multi" = "error"
+"react/no-array-index-key" = "off"
+"react/no-children-prop" = "error"
+"react/no-danger" = "off"
+"react/no-danger-with-children" = "error"
+"react/no-did-mount-set-state" = "error"
+"react/no-did-update-set-state" = "error"
+"react/no-direct-mutation-state" = "error"
+"react/no-find-dom-node" = "error"
+"react/no-is-mounted" = "error"
+"react/no-render-return-value" = "error"
+"react/no-string-refs" = "error"
+"react/no-this-in-sfc" = "error"
+"react/no-unsafe" = "error"
+"react/no-will-update-set-state" = "error"
+"react/only-export-components" = "off"
+"react/preserve-manual-memoization" = "error"
+"react/purity" = "error"
+"react/react-in-jsx-scope" = "off"
+"react/refs" = "error"
+"react/set-state-in-effect" = "error"
+"react/set-state-in-render" = "error"
+"react/static-components" = "error"
+"react/use-memo" = "error"
+"react/void-dom-elements-no-children" = "error"
+"react/void-use-memo" = "error"
+"react-you-might-not-need-an-effect/no-adjust-state-on-prop-change" = "warn"
+"react-you-might-not-need-an-effect/no-chain-state-updates" = "warn"
+"react-you-might-not-need-an-effect/no-derived-state" = "warn"
+"react-you-might-not-need-an-effect/no-event-handler" = "warn"
+"react-you-might-not-need-an-effect/no-external-store-subscription" = "warn"
+"react-you-might-not-need-an-effect/no-initialize-state" = "warn"
+"react-you-might-not-need-an-effect/no-pass-data-to-parent" = "warn"
+"react-you-might-not-need-an-effect/no-pass-live-state-to-parent" = "warn"
+"react-you-might-not-need-an-effect/no-reset-all-state-on-prop-change" = "warn"
+"@typescript-eslint/await-thenable" = "error"
+"@typescript-eslint/no-array-delete" = "error"
+"@typescript-eslint/no-base-to-string" = "error"
+"@typescript-eslint/no-duplicate-enum-values" = "error"
+"@typescript-eslint/no-duplicate-type-constituents" = "error"
+"@typescript-eslint/no-extra-non-null-assertion" = "error"
+"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/no-for-in-array" = "error"
+"@typescript-eslint/no-implied-eval" = "error"
+"@typescript-eslint/no-meaningless-void-operator" = "error"
+"@typescript-eslint/no-misused-new" = "error"
+"@typescript-eslint/no-misused-spread" = "error"
+"@typescript-eslint/no-non-null-asserted-optional-chain" = "error"
+"@typescript-eslint/no-redundant-type-constituents" = "error"
+"@typescript-eslint/no-this-alias" = "error"
+"@typescript-eslint/no-unnecessary-parameter-property-assignment" = "error"
+"@typescript-eslint/no-unsafe-declaration-merging" = "error"
+"@typescript-eslint/no-unsafe-unary-minus" = "error"
+"@typescript-eslint/no-useless-default-assignment" = "error"
+"@typescript-eslint/no-useless-empty-export" = "error"
+"@typescript-eslint/no-wrapper-object-types" = "error"
+"@typescript-eslint/prefer-as-const" = "error"
+"@typescript-eslint/prefer-namespace-keyword" = "error"
+"@typescript-eslint/require-array-sort-compare" = "error"
+"@typescript-eslint/restrict-template-expressions" = "error"
+"@typescript-eslint/triple-slash-reference" = "error"
+"@typescript-eslint/unbound-method" = "error"
+"unicorn/no-array-sort" = "off"
+"unicorn/no-await-in-promise-methods" = "error"
+"unicorn/no-empty-file" = "error"
+"unicorn/no-invalid-fetch-options" = "off"
+"unicorn/no-invalid-remove-event-listener" = "error"
+"unicorn/no-new-array" = "error"
+"unicorn/no-single-promise-in-promise-methods" = "error"
+"unicorn/no-thenable" = "error"
+"unicorn/no-unnecessary-await" = "error"
+"unicorn/no-useless-fallback-in-spread" = "off"
+"unicorn/no-useless-length-check" = "error"
+"unicorn/no-useless-spread" = "error"
+"unicorn/prefer-set-size" = "error"
+"unicorn/prefer-string-starts-ends-with" = "off"
+
+[[lint.overrides]]
+files = ["tests/**/*.{ts,tsx}"]
+rules = { "unicorn/no-thenable" = "off" }
+
+[fmt]
+printWidth = 120
+tabWidth = 2
+semi = false
+singleQuote = true
+trailingComma = "all"
+sortPackageJson = true
+ignorePatterns = ["bun.lock"]
+
+[fmt.sortImports]
+groups = [
+  "type-import",
+  ["value-builtin", "value-external"],
+  "type-internal",
+  "value-internal",
+  ["type-parent", "type-sibling", "type-index"],
+  ["value-parent", "value-sibling", "value-index"],
+  "unknown",
+]
+
+[fmt.sortTailwindcss]
+stylesheet = "./src/app/globals.css"
+functions = ["clsx", "cn", "cva", "twMerge"]
