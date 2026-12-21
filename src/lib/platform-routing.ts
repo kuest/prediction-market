@@ -93,9 +93,7 @@ export function findDynamicHomeSubcategoryBySlug<T extends PlatformMainTagWithCh
 }
 
 export type NormalizedPublicProfileSlug =
-  | { type: 'address'; value: `0x${string}` }
-  | { type: 'username'; value: string }
-  | { type: 'invalid'; value: string }
+  { type: 'address'; value: `0x${string}` } | { type: 'username'; value: string } | { type: 'invalid'; value: string }
 
 export function normalizePublicProfileSlug(slug: string): NormalizedPublicProfileSlug {
   const trimmedSlug = slug.trim()

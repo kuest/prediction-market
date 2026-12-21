@@ -3,8 +3,8 @@ import { describe, expect, it } from 'bun:test'
 import { COLLATERAL_TOKEN_ADDRESS, RESOLUTION_REWARDS_ADDRESS } from '@/lib/contracts'
 import {
   buildResolutionRewardReleaseCall,
-  buildResolutionRewardWithdrawalCall,
   buildResolutionRewardsClaimCall,
+  buildResolutionRewardWithdrawalCall,
   COLLATERAL_APPROVAL_REUSE_AMOUNT,
   hasSufficientCollateralAllowance,
   MAX_ALLOWANCE,

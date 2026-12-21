@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, spyOn, jest } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, it, jest, spyOn } from 'bun:test'
 
 import { DEFAULT_FILTERS } from '@/app/[locale]/(platform)/leaderboard/_utils/leaderboardFilters'
 

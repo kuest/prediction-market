@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
-import { createElement, type AnchorHTMLAttributes } from 'react'
+import { type AnchorHTMLAttributes, createElement } from 'react'
 
 import EventCardSportsMoneyline from '@/app/[locale]/(platform)/(home)/_components/EventCardSportsMoneyline'
 

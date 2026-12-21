@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test'
 
 import EventLiveSeriesChartOverlay from '@/app/[locale]/(platform)/event/[slug]/_components/EventLiveSeriesChartOverlay'
 

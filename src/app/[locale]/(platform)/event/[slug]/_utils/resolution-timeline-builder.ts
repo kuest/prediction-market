@@ -19,12 +19,7 @@ type ResolutionTimelineStatus = ResolutionStatusValue | 'unknown'
 export type ResolutionTimelineOutcome = 'yes' | 'no' | typeof INCONCLUSIVE_RESOLUTION_LABEL
 
 type ResolutionTimelineItemType =
-  | 'outcomeProposed'
-  | 'noDispute'
-  | 'disputed'
-  | 'disputeWindow'
-  | 'finalReview'
-  | 'finalOutcome'
+  'outcomeProposed' | 'noDispute' | 'disputed' | 'disputeWindow' | 'finalReview' | 'finalOutcome'
 
 type ResolutionTimelineItemIcon = 'check' | 'gavel' | 'open'
 

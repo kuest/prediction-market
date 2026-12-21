@@ -85,12 +85,7 @@ export function resolutionDecisionCodeForHash(decisionHash: string | null | unde
 export type EscrowCampaignStatusFilter = 'all' | 'open' | 'active' | 'review' | 'disputed' | 'completed' | 'cancelled'
 
 export type EscrowTermsValue =
-  | null
-  | boolean
-  | number
-  | string
-  | EscrowTermsValue[]
-  | { [key: string]: EscrowTermsValue }
+  null | boolean | number | string | EscrowTermsValue[] | { [key: string]: EscrowTermsValue }
 
 export interface MarketMakingCampaignRecord {
   id: string

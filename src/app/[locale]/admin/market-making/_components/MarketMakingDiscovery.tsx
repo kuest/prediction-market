@@ -13,8 +13,8 @@ import {
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   CircleDollarSignIcon,
+  CircleHelpIcon,
   GaugeIcon,
   LoaderCircleIcon,
   RotateCcwIcon,
@@ -785,8 +785,7 @@ class EscrowApiError extends Error {
 async function fetchEscrowJson<T>(url: string, init?: RequestInit) {
   const response = await fetch(url, init)
   const payload = (await response.json().catch(() => null)) as
-    | (T & { error?: string; message?: string; details?: unknown })
-    | null
+    (T & { error?: string; message?: string; details?: unknown }) | null
   if (!response.ok || !payload) {
     throw new EscrowApiError(
       payload?.error ?? null,

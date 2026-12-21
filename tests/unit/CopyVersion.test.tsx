@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, mock, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import { createElement } from 'react'
 
 import { hoisted, stubGlobal, unstubAllEnvs, unstubAllGlobals, useFakeTimers, useRealTimers } from '../bun-test-helpers'

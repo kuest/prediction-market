@@ -23,11 +23,11 @@ import { toast } from '@/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { clearLocationHash, useLocationHash } from '@/hooks/useLocationHash'
 import {
+  CUSTOM_JAVASCRIPT_CODE_DEFAULT_RUN_ON,
+  CUSTOM_JAVASCRIPT_CODE_RUN_ON_OPTIONS,
   MAX_CUSTOM_JAVASCRIPT_CODE_NAME_LENGTH,
   MAX_CUSTOM_JAVASCRIPT_CODE_SNIPPET_LENGTH,
   MAX_CUSTOM_JAVASCRIPT_CODES,
-  CUSTOM_JAVASCRIPT_CODE_DEFAULT_RUN_ON,
-  CUSTOM_JAVASCRIPT_CODE_RUN_ON_OPTIONS,
   serializeCustomJavascriptCodes,
 } from '@/lib/custom-javascript-code'
 import { cn } from '@/lib/utils'

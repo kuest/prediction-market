@@ -27,8 +27,8 @@ import {
   resolveTweetCountdownTargetMs,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventChartInternalHelpers'
 import {
-  buildHistoryWithLatestPointOverride,
   buildChartSeries,
+  buildHistoryWithLatestPointOverride,
   buildMarketSignature,
   filterChartDataForSeries,
   getMaxSeriesCount,

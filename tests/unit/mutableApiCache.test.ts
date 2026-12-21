@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock, jest } from 'bun:test'
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 
 import { GET as getAffiliateSettings } from '@/app/api/affiliate-settings/route'
 import { GET as getArbitrageConfig } from '@/app/api/arbitrage/config/route'

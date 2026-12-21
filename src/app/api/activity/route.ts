@@ -5,7 +5,7 @@ import { GLOBAL_ACTIVITY_MAX_OFFSET, GLOBAL_ACTIVITY_PAGE_SIZE, type GlobalActiv
 import { loadAllowedMarketCreatorWallets } from '@/lib/allowed-market-creators-server'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { getDataApiUrl } from '@/lib/data-api/client'
-import { mapDataApiActivityToActivityOrder, type DataApiActivity } from '@/lib/data-api/user'
+import { type DataApiActivity, mapDataApiActivityToActivityOrder } from '@/lib/data-api/user'
 import { db } from '@/lib/drizzle'
 
 interface ActivityMarketMetadata {

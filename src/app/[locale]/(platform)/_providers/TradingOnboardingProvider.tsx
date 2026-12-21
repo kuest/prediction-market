@@ -36,10 +36,10 @@ import { useOperatorAnalytics } from '@/hooks/useOperatorAnalytics'
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
 import { useSignaturePromptRunner } from '@/hooks/useSignaturePromptRunner'
 import {
-  resolveReferralExchangeReads,
-  resolveReferralSetupStatus,
   type ReferralExchangeReadResult,
   type ReferralSetupStatus,
+  resolveReferralExchangeReads,
+  resolveReferralSetupStatus,
 } from '@/lib/affiliate-referral'
 import { authClient } from '@/lib/auth-client'
 import { clearCommunityAuth, ensureCommunityToken, parseCommunityError } from '@/lib/community-auth'

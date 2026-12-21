@@ -29,7 +29,4 @@ export interface SportsMenuGroupEntry {
 }
 
 export type SportsMenuEntry =
-  | SportsMenuDividerEntry
-  | SportsMenuHeaderEntry
-  | SportsMenuLinkEntry
-  | SportsMenuGroupEntry
+  SportsMenuDividerEntry | SportsMenuHeaderEntry | SportsMenuLinkEntry | SportsMenuGroupEntry

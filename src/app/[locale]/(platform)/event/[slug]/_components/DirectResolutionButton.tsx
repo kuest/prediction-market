@@ -60,7 +60,7 @@ import {
 import { DEFAULT_CHAIN_ID } from '@/lib/network'
 import { buildPublicProfilePath } from '@/lib/platform-routing'
 import { readCreatorProposerWhitelistStatus } from '@/lib/proposer-whitelist'
-import { getResolutionRewardMarketId, RESOLUTION_REWARDS_ABI, RESOLUTION_REWARD_SIDE } from '@/lib/resolution-rewards'
+import { getResolutionRewardMarketId, RESOLUTION_REWARD_SIDE, RESOLUTION_REWARDS_ABI } from '@/lib/resolution-rewards'
 import { sendWithEstimatedFeeRetry } from '@/lib/transaction-fees'
 import { cn } from '@/lib/utils'
 import { resolveViemRpcUrls } from '@/lib/viem-network'

@@ -12,8 +12,8 @@ import { cacheTags } from '@/lib/cache-tags'
 import {
   conditions as conditionsTable,
   event_sports as eventSportsTable,
-  events as eventsTable,
   event_tags as eventTagsTable,
+  events as eventsTable,
   market_sports as marketSportsTable,
   markets as marketsTable,
   outcomes as outcomesTable,

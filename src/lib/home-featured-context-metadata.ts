@@ -1,4 +1,4 @@
-import type { ClientRequest, RequestOptions as HttpRequestOptions, IncomingMessage } from 'node:http'
+import type { ClientRequest, IncomingMessage, RequestOptions as HttpRequestOptions } from 'node:http'
 import type { RequestOptions as HttpsRequestOptions } from 'node:https'
 import type { LookupFunction } from 'node:net'
 import type { Readable } from 'node:stream'

@@ -1,7 +1,7 @@
 import type { ApiKeyCreds, ClobClient } from '@polymarket/clob-client-v2'
 
 import { ApiError } from '@polymarket/clob-client-v2'
-import { afterEach, describe, expect, it, mock, spyOn, jest } from 'bun:test'
+import { afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test'
 
 import {
   buildPolymarketMarketOrder,

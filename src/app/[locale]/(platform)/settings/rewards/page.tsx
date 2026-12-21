@@ -12,8 +12,8 @@ import { getAffiliateFeeSettings } from '@/lib/affiliate-fee-settings'
 import {
   baseUnitsToNumber,
   combineDailyFeeSeries,
-  fetchFeeHistoryTotal,
   fetchFeeHistoryTimeSeries,
+  fetchFeeHistoryTotal,
   fetchFeeReceiverTotals,
   sumFeeVolumes,
 } from '@/lib/data-api/fees'

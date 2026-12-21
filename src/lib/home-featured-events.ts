@@ -15,8 +15,8 @@ import type {
   HomeFeaturedHotTopic,
   HomeFeaturedOutcomeSummary,
   HomeFeaturedRolloverEvent,
-  HomeFeaturedSideCardSettings,
   HomeFeaturedSettings,
+  HomeFeaturedSideCardSettings,
   HomeFeaturedSportsMarketGroup,
   Market,
 } from '@/types'

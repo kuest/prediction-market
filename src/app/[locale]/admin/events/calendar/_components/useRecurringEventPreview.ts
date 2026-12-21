@@ -14,8 +14,8 @@ import {
   buildImmediateDeployAt,
   buildScheduledRecurringDeployAt,
   hasEventCreationDateTemplateVariable,
-  slugifyEventCreationValue as slugify,
   slugifyEventCreationTemplate as slugifyTemplate,
+  slugifyEventCreationValue as slugify,
 } from '@/lib/event-creation'
 
 import type { EventCreationMode, FormState, RecurringOccurrencePreview } from './admin-create-event-form-types'

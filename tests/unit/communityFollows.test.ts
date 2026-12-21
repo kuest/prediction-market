@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
 import {
-  fetchCommunityFollowLeaderboard,
-  fetchCommunityFollowStatuses,
-  fetchCommunityFollowStats,
   fetchCommunityFollowing,
+  fetchCommunityFollowLeaderboard,
+  fetchCommunityFollowStats,
+  fetchCommunityFollowStatuses,
   setCommunityFollow,
 } from '@/lib/community-follows'
 

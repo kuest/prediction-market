@@ -37,11 +37,7 @@ type ApprovalsStep = 'idle' | 'signing' | 'completed'
 type UsernameAvailabilityState = 'idle' | 'checking' | 'available' | 'taken' | 'error'
 type CheckedUsernameAvailabilityState = Exclude<UsernameAvailabilityState, 'idle'>
 type UsernameFormatErrorCode =
-  | 'too_short'
-  | 'too_long'
-  | 'invalid_characters'
-  | 'starts_with_separator'
-  | 'ends_with_separator'
+  'too_short' | 'too_long' | 'invalid_characters' | 'starts_with_separator' | 'ends_with_separator'
 
 interface UsernameAvailabilityCheck {
   username: string

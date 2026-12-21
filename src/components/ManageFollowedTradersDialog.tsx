@@ -23,7 +23,7 @@ import {
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
 import { useSignaturePromptRunner } from '@/hooks/useSignaturePromptRunner'
 import { clearCommunityAuth, ensureCommunityToken } from '@/lib/community-auth'
-import { CommunityFollowRequestError, communityFollowQueryKeys, fetchCommunityFollowing } from '@/lib/community-follows'
+import { communityFollowQueryKeys, CommunityFollowRequestError, fetchCommunityFollowing } from '@/lib/community-follows'
 import { truncateAddress } from '@/lib/formatters'
 
 const FOLLOWING_PAGE_SIZE = 25

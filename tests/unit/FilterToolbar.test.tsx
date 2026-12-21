@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, mock, jest } from 'bun:test'
+import { describe, expect, it, jest, mock } from 'bun:test'
 
 import type { FilterState } from '@/app/[locale]/(platform)/_providers/FilterProvider'
 

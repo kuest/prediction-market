@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
-import { Toaster, toast } from '@/components/ui/toast'
+import { toast, Toaster } from '@/components/ui/toast'
 
 describe('Toast', () => {
   afterEach(() => {

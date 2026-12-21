@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, mock, jest, spyOn } from 'bun:test'
+import { beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test'
 
 import EventsGrid from '@/app/[locale]/(platform)/(home)/_components/EventsGrid'
 import * as actualHomeEvents from '@/lib/home-events'
