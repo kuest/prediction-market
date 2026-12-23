@@ -30,10 +30,16 @@ describe('sitemap cache cadence', () => {
     useFakeTimers()
     try {
       jest.setSystemTime(new Date('2026-12-02T12:30:50Z'))
+      expect(sitemapXmlResponse('<urlset/>', refreshAt).headers.get('cache-control')).toBe(
+        'public, max-age=0, s-maxage=10, must-revalidate',
+      )
       expect(sitemapXmlResponse('<urlset/>', refreshAt).headers.get('vercel-cdn-cache-control')).toBe(
         'public, max-age=10',
       )
       jest.setSystemTime(new Date('2026-12-02T12:31:01Z'))
+      expect(sitemapXmlResponse('<urlset/>', refreshAt).headers.get('cache-control')).toBe(
+        'public, max-age=0, s-maxage=0, must-revalidate',
+      )
       expect(sitemapXmlResponse('<urlset/>', refreshAt).headers.get('vercel-cdn-cache-control')).toBe(
         'public, max-age=0',
       )

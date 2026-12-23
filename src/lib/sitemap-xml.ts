@@ -46,7 +46,8 @@ export function sitemapXmlResponse(xml: string, refreshAt: number) {
   return new Response(xml, {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=0, must-revalidate',
+      // Share the same batch deadline with non-Vercel CDNs, without caching in browsers.
+      'Cache-Control': `public, max-age=0, s-maxage=${maxAge}, must-revalidate`,
       'Vercel-CDN-Cache-Control': `public, max-age=${maxAge}`,
       'Vercel-Cache-Tag': cacheTags.sitemap,
     },

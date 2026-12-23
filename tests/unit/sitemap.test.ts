@@ -171,7 +171,7 @@ describe('generated sitemap index', () => {
     ]
     const response = await getSitemapIndex()
     expect(response.headers.get('content-type')).toBe('application/xml; charset=utf-8')
-    expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+    expect(response.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=960, must-revalidate')
     expect(response.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
     expect(response.headers.get('vercel-cache-tag')).toBe('sitemap')
     expect(extractSitemapUrls(await response.text())).toEqual(
@@ -184,6 +184,7 @@ describe('generated sitemap index', () => {
       expectedIds.slice(3).map(async (id) => {
         const child = await getSitemapFileById(id)
         expect(child.status).toBe(200)
+        expect(child.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=960, must-revalidate')
         expect(child.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
         expect(child.headers.get('vercel-cache-tag')).toBe('sitemap')
         const xml = await child.text()
