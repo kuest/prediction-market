@@ -1,5 +1,9 @@
+import type { MetadataRoute } from 'next'
+
 import { and, desc, eq, exists, inArray, sql } from 'drizzle-orm'
-import { cacheTag } from 'next/cache'
+import { cacheLife, cacheTag } from 'next/cache'
+
+import type { SitemapRenderOptions, SitemapRouteEntry } from '@/lib/sitemap-partition'
 
 import { loadEnabledLocales } from '@/i18n/locale-settings'
 import { DEFAULT_LOCALE } from '@/i18n/locales'
@@ -12,29 +16,32 @@ import { db } from '@/lib/drizzle'
 import { buildPublicEventListVisibilityCondition } from '@/lib/event-visibility'
 import { resolveEventMarketPath, resolveEventPagePath } from '@/lib/events-routing'
 import { isDynamicHomeCategorySlug } from '@/lib/platform-routing'
+import resolveSiteUrl from '@/lib/site-url'
+import { getNextSitemapRefreshAt, getSitemapCacheLife } from '@/lib/sitemap-cache'
+import { buildLocalizedSitemapEntries, partitionSitemapEntries } from '@/lib/sitemap-partition'
 import { source } from '@/lib/source'
 import { isSportsAuxiliaryEventSlug } from '@/lib/sports-event-slugs'
 import { resolveCanonicalSportsSportSlug } from '@/lib/sports-slug-mapping'
 
-export const BASE_SITEMAP_ID = 'base'
-export const CATEGORIES_SITEMAP_ID = 'categories'
-export const DOCS_SITEMAP_ID = 'docs'
-export const PREDICTIONS_SITEMAP_PREFIX = 'predictions-'
-const PREDICTIONS_SITEMAP_PATTERN = /^predictions-(\d{3})$/
-export const ACTIVE_EVENTS_SITEMAP_PREFIX = 'events-active-'
-const ACTIVE_EVENTS_SITEMAP_PATTERN = /^events-active-(\d{3})$/
-export const CLOSED_EVENTS_SITEMAP_PREFIX = 'events-closed-'
-const CLOSED_EVENTS_SITEMAP_PATTERN = /^events-closed-(\d{4}-\d{2})(?:-(\d{3}))?$/
-const SITEMAP_URL_LIMIT = 50_000
-
-interface SitemapRouteEntry {
-  path: string
-  lastModified: string
-}
+const BASE_SITEMAP_ID = 'base'
+const CATEGORIES_SITEMAP_ID = 'categories'
+const DOCS_SITEMAP_ID = 'docs'
+const PREDICTIONS_SITEMAP_PREFIX = 'predictions-'
+const PREDICTIONS_SITEMAP_PATTERN = /^predictions-(\d{3,})$/
+const ACTIVE_EVENTS_SITEMAP_PREFIX = 'events-active-'
+const ACTIVE_EVENTS_SITEMAP_PATTERN = /^events-active-(\d{3,})$/
+const CLOSED_EVENTS_SITEMAP_PREFIX = 'events-closed-'
+const CLOSED_EVENTS_SITEMAP_PATTERN = /^events-closed-(\d{4}-\d{2})(?:-(\d{3,}))?$/
+const BASE_PATHS = ['/', '/activity', '/leaderboard', '/mentions', '/portfolio', '/predictions', '/tos'] as const
 
 interface DynamicEventSitemaps {
   active: SitemapRouteEntry[]
   closedByMonth: Record<string, SitemapRouteEntry[]>
+}
+
+interface EventSitemapChunks {
+  active: SitemapRouteEntry[][]
+  closedByMonth: Record<string, SitemapRouteEntry[][]>
 }
 
 interface SitemapIndexEntry {
@@ -93,22 +100,47 @@ function toOptionalStringArray(value: unknown) {
     .filter(Boolean)
 }
 
-export function formatDateForSitemap(date: Date): string {
+function formatDateForSitemap(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
 
-export async function getSitemapIds(): Promise<string[]> {
-  const entries = await getSitemapIndexEntries()
-  return entries.map((entry) => entry.id)
+async function getSitemapSnapshot() {
+  'use cache'
+
+  const now = Date.now()
+  const refreshAt = getNextSitemapRefreshAt(now)
+  cacheLife(getSitemapCacheLife(refreshAt, now))
+  cacheTag(cacheTags.sitemap)
+
+  const options: SitemapRenderOptions = {
+    siteUrl: resolveSiteUrl(process.env),
+    locales: hasDatabaseEnv() ? await loadEnabledLocales() : [DEFAULT_LOCALE],
+  }
+  const lastModified = formatDateForSitemap(new Date(now))
+  const [categoryEntries, predictionChunks, eventChunks] = await Promise.all([
+    getCategorySitemapEntries(),
+    getPredictionSitemapChunks(options),
+    getEventSitemapChunks(options),
+  ])
+
+  return {
+    refreshAt,
+    lastModified,
+    options,
+    categoryEntries,
+    docsEntries: getDocsSitemapEntries(lastModified),
+    predictionChunks,
+    eventChunks,
+  }
 }
 
-export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
-  const fallbackDate = formatDateForSitemap(new Date())
-  const categoryEntries = await getCategorySitemapEntries()
-  const docsEntries = getDocsSitemapEntries(fallbackDate)
-  const dynamicSitemaps = await getDynamicEventSitemaps()
-  const predictionEntries = await getPredictionSitemapEntries()
-  const chunkSize = await resolveLocalizedSitemapChunkSize()
+export async function getSitemapIndex() {
+  'use cache'
+
+  const snapshot = await getSitemapSnapshot()
+  cacheLife(getSitemapCacheLife(snapshot.refreshAt))
+  cacheTag(cacheTags.sitemap)
+  const { categoryEntries, docsEntries, predictionChunks, eventChunks, lastModified: fallbackDate } = snapshot
   const entries: SitemapIndexEntry[] = [
     {
       id: BASE_SITEMAP_ID,
@@ -124,7 +156,6 @@ export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
     },
   ]
 
-  const predictionChunks = chunkSitemapEntries(predictionEntries, chunkSize)
   for (let index = 0; index < predictionChunks.length; index += 1) {
     const chunkEntries = predictionChunks[index] ?? []
     entries.push({
@@ -133,7 +164,7 @@ export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
     })
   }
 
-  const activeChunks = chunkSitemapEntries(dynamicSitemaps.active, chunkSize)
+  const activeChunks = eventChunks.active
   for (let index = 0; index < activeChunks.length; index += 1) {
     const chunkEntries = activeChunks[index] ?? []
     entries.push({
@@ -142,64 +173,77 @@ export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
     })
   }
 
-  const closedMonthKeys = Object.keys(dynamicSitemaps.closedByMonth).sort((a, b) => {
+  const closedMonthKeys = Object.keys(eventChunks.closedByMonth).sort((a, b) => {
     if (a === b) {
       return 0
     }
     return a > b ? -1 : 1
   })
   for (const monthKey of closedMonthKeys) {
-    const monthEntries = dynamicSitemaps.closedByMonth[monthKey] ?? []
-    if (monthEntries.length === 0) {
-      continue
-    }
-
-    const monthChunks = chunkSitemapEntries(monthEntries, chunkSize)
+    const monthChunks = eventChunks.closedByMonth[monthKey] ?? []
     for (let index = 0; index < monthChunks.length; index += 1) {
       const chunkEntries = monthChunks[index] ?? []
       entries.push({
-        id: formatClosedSitemapId(monthKey, index + 1, monthChunks.length),
+        id: formatClosedSitemapId(monthKey, index + 1),
         lastmod: getLatestLastModified(chunkEntries, fallbackDate),
       })
     }
   }
 
-  return entries
+  return { siteUrl: snapshot.options.siteUrl, refreshAt: snapshot.refreshAt, entries }
 }
 
-export async function getDynamicSitemapEntriesById(id: string): Promise<SitemapRouteEntry[]> {
+export async function getSitemapEntries(id: string) {
+  if (
+    id !== BASE_SITEMAP_ID &&
+    id !== DOCS_SITEMAP_ID &&
+    id !== CATEGORIES_SITEMAP_ID &&
+    !PREDICTIONS_SITEMAP_PATTERN.test(id) &&
+    !ACTIVE_EVENTS_SITEMAP_PATTERN.test(id) &&
+    !CLOSED_EVENTS_SITEMAP_PATTERN.test(id)
+  ) {
+    return null
+  }
+
+  const snapshot = await getSitemapSnapshot()
+  const entries = getSitemapRoutesById(id, snapshot)
+  if (!entries) {
+    return null
+  }
+
+  const urls: MetadataRoute.Sitemap = entries.flatMap((entry) => buildLocalizedSitemapEntries(entry, snapshot.options))
+  return { urls, refreshAt: snapshot.refreshAt }
+}
+
+function getSitemapRoutesById(id: string, snapshot: Awaited<ReturnType<typeof getSitemapSnapshot>>) {
+  if (id === BASE_SITEMAP_ID) {
+    return BASE_PATHS.map((path) => ({ path, lastModified: snapshot.lastModified }))
+  }
+
   if (id === DOCS_SITEMAP_ID) {
-    return getDocsSitemapEntries(formatDateForSitemap(new Date()))
+    return snapshot.docsEntries
   }
 
   if (id === CATEGORIES_SITEMAP_ID) {
-    return getCategorySitemapEntries()
+    return snapshot.categoryEntries
   }
 
-  const chunkSize = await resolveLocalizedSitemapChunkSize()
   const predictionChunkIndex = extractPredictionChunkIndex(id)
-  if (predictionChunkIndex !== null) {
-    const predictionEntries = await getPredictionSitemapEntries()
-    const predictionChunks = chunkSitemapEntries(predictionEntries, chunkSize)
-    return predictionChunks[predictionChunkIndex - 1] ?? []
+  if (predictionChunkIndex !== null && id === formatPredictionSitemapId(predictionChunkIndex)) {
+    return snapshot.predictionChunks[predictionChunkIndex - 1] ?? null
   }
-
-  const dynamicSitemaps = await getDynamicEventSitemaps()
 
   const activeChunkIndex = extractActiveChunkIndex(id)
-  if (activeChunkIndex !== null) {
-    const activeChunks = chunkSitemapEntries(dynamicSitemaps.active, chunkSize)
-    return activeChunks[activeChunkIndex - 1] ?? []
+  if (activeChunkIndex !== null && id === formatActiveSitemapId(activeChunkIndex)) {
+    return snapshot.eventChunks.active[activeChunkIndex - 1] ?? null
   }
 
   const closedSitemapId = extractClosedSitemapId(id)
-  if (!closedSitemapId) {
-    return []
+  if (closedSitemapId && id === formatClosedSitemapId(closedSitemapId.monthKey, closedSitemapId.chunkIndex)) {
+    return snapshot.eventChunks.closedByMonth[closedSitemapId.monthKey]?.[closedSitemapId.chunkIndex - 1] ?? null
   }
 
-  const monthEntries = dynamicSitemaps.closedByMonth[closedSitemapId.monthKey] ?? []
-  const monthChunks = chunkSitemapEntries(monthEntries, chunkSize)
-  return monthChunks[closedSitemapId.chunkIndex - 1] ?? []
+  return null
 }
 
 export function buildDocsSitemapEntries(pages: readonly DocsSitemapPage[], lastModified: string): SitemapRouteEntry[] {
@@ -269,10 +313,7 @@ async function getCategorySitemapEntries(): Promise<SitemapRouteEntry[]> {
   }
 }
 
-async function getPredictionSitemapEntries(): Promise<SitemapRouteEntry[]> {
-  'use cache'
-
-  cacheTag(cacheTags.sitemap)
+async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promise<SitemapRouteEntry[][]> {
   if (!hasDatabaseEnv()) {
     return []
   }
@@ -341,16 +382,13 @@ async function getPredictionSitemapEntries(): Promise<SitemapRouteEntry[]> {
       })
     }
 
-    return Array.from(marketPathMap.values()).sort(sortEntriesByLastModifiedDesc)
+    return partitionSitemapEntries(Array.from(marketPathMap.values()).sort(sortEntriesByLastModifiedDesc), options)
   } catch {
     return []
   }
 }
 
-async function getDynamicEventSitemaps(): Promise<DynamicEventSitemaps> {
-  'use cache'
-
-  cacheTag(cacheTags.sitemap)
+async function getEventSitemapChunks(options: SitemapRenderOptions): Promise<EventSitemapChunks> {
   if (!hasDatabaseEnv()) {
     return {
       active: [],
@@ -404,7 +442,13 @@ async function getDynamicEventSitemaps(): Promise<DynamicEventSitemaps> {
       )
       .orderBy(desc(events.updated_at))
 
-    return groupEventRowsBySitemap(rows as EventSitemapRow[], sportsSlugResolver)
+    const { active, closedByMonth } = groupEventRowsBySitemap(rows as EventSitemapRow[], sportsSlugResolver)
+    return {
+      active: partitionSitemapEntries(active, options),
+      closedByMonth: Object.fromEntries(
+        Object.entries(closedByMonth).map(([month, entries]) => [month, partitionSitemapEntries(entries, options)]),
+      ),
+    }
   } catch {
     return {
       active: [],
@@ -508,8 +552,9 @@ function formatPredictionSitemapId(index: number): string {
   return `${PREDICTIONS_SITEMAP_PREFIX}${suffix}`
 }
 
-function formatClosedSitemapId(monthKey: string, index: number, totalChunks: number): string {
-  if (totalChunks <= 1) {
+function formatClosedSitemapId(monthKey: string, index: number): string {
+  // Keep the historical first URL valid when a month grows into multiple files.
+  if (index === 1) {
     return `${CLOSED_EVENTS_SITEMAP_PREFIX}${monthKey}`
   }
 
@@ -524,7 +569,7 @@ function extractPredictionChunkIndex(id: string): number | null {
   }
 
   const parsed = Number(match[1])
-  if (!Number.isInteger(parsed) || parsed < 1) {
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
     return null
   }
 
@@ -538,35 +583,11 @@ function extractActiveChunkIndex(id: string): number | null {
   }
 
   const parsed = Number(match[1])
-  if (!Number.isInteger(parsed) || parsed < 1) {
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
     return null
   }
 
   return parsed
-}
-
-function chunkSitemapEntries(entries: SitemapRouteEntry[], chunkSize: number): SitemapRouteEntry[][] {
-  if (entries.length === 0) {
-    return []
-  }
-
-  const chunks: SitemapRouteEntry[][] = []
-  for (let index = 0; index < entries.length; index += chunkSize) {
-    chunks.push(entries.slice(index, index + chunkSize))
-  }
-
-  return chunks
-}
-
-async function resolveLocalizedSitemapChunkSize(): Promise<number> {
-  if (!hasDatabaseEnv()) {
-    return SITEMAP_URL_LIMIT
-  }
-
-  const enabledLocales = await loadEnabledLocales()
-  const localeCount = Math.max(enabledLocales.length, 1)
-
-  return Math.max(1, Math.floor(SITEMAP_URL_LIMIT / localeCount))
 }
 
 function extractClosedSitemapId(id: string): ClosedSitemapId | null {
@@ -577,7 +598,7 @@ function extractClosedSitemapId(id: string): ClosedSitemapId | null {
 
   const monthKey = match[1]
   const chunkIndex = match[2] ? Number(match[2]) : 1
-  if (!monthKey || !Number.isInteger(chunkIndex) || chunkIndex < 1) {
+  if (!monthKey || !Number.isSafeInteger(chunkIndex) || chunkIndex < 1) {
     return null
   }
 

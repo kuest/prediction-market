@@ -1,17 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import * as actualNextCache from 'next/cache'
+import * as actualNextServer from 'next/server'
 
-import { hoisted, useFakeTimers, useRealTimers } from '../bun-test-helpers'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
+import { buildSportsSlugResolver } from '@/lib/sports-slug-mapping'
+
+import { hoisted, stubEnv, unstubAllEnvs, useFakeTimers, useRealTimers } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
   cacheTag: mock(),
+  cacheLife: mock(),
   getPages: mock(),
+  select: mock(),
 }))
 
 void mock.module('next/cache', () => ({
   ...actualNextCache,
   cacheTag: (...args: any[]) => mocks.cacheTag(...args),
+  cacheLife: (...args: any[]) => mocks.cacheLife(...args),
   unstable_cache: (callback: (...args: any[]) => unknown) => callback,
+}))
+
+void mock.module('next/server', () => ({
+  ...actualNextServer,
+  connection: async () => {},
 }))
 
 void mock.module('@/lib/source', () => ({
@@ -20,16 +32,43 @@ void mock.module('@/lib/source', () => ({
   },
 }))
 
-const { DOCS_SITEMAP_ID, buildDocsSitemapEntries, getDynamicSitemapEntriesById } = await import('@/lib/sitemap')
+void mock.module('@/lib/drizzle', () => ({ db: { select: mocks.select } }))
+void mock.module('@/lib/db/queries/sports-menu', () => ({
+  getSportsSlugResolverFromDb: async () => buildSportsSlugResolver([]),
+}))
+void mock.module('@/lib/db/queries/tag', () => ({
+  TagRepository: { getMainTags: async () => ({ data: [] }) },
+}))
+void mock.module('@/i18n/locale-settings', () => ({
+  loadEnabledLocales: async () => SUPPORTED_LOCALES.slice(0, 6),
+}))
+
+const { GET: getSitemapIndex } = await import('@/app/sitemap.xml/route')
+const { GET: getSitemapFile } = await import('@/app/sitemaps/[file]/route')
+const { buildDocsSitemapEntries } = await import('@/lib/sitemap')
+
+function getSitemapFileById(id: string) {
+  const file = `${id}.xml`
+  return getSitemapFile(new Request(`https://markets.example/sitemaps/${file}`), {
+    params: Promise.resolve({ file }),
+  })
+}
+
+function extractSitemapUrls(xml: string) {
+  return [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])
+}
 
 describe('sitemap docs entries', () => {
   beforeEach(() => {
     mocks.cacheTag.mockReset()
+    mocks.cacheLife.mockReset()
     mocks.getPages.mockReset()
+    mocks.select.mockReset()
   })
 
   afterEach(() => {
     useRealTimers()
+    unstubAllEnvs()
   })
 
   it('keeps only canonical docs paths sorted and deduped', () => {
@@ -56,9 +95,112 @@ describe('sitemap docs entries', () => {
     jest.setSystemTime(new Date('2026-04-27T12:00:00.000Z'))
     mocks.getPages.mockReturnValue([{ url: '/docs' }, { url: '/docs/api-reference/rate-limits' }])
 
-    await expect(getDynamicSitemapEntriesById(DOCS_SITEMAP_ID)).resolves.toEqual([
-      { path: '/docs', lastModified: '2026-04-27' },
-      { path: '/docs/api-reference/rate-limits', lastModified: '2026-04-27' },
+    stubEnv('SITE_URL', 'https://markets.example')
+    const xml = await (await getSitemapFileById('docs')).text()
+    expect(extractSitemapUrls(xml)).toEqual([
+      'https://markets.example/docs',
+      'https://markets.example/docs/api-reference/rate-limits',
     ])
+    expect(xml).toContain('<lastmod>2026-04-27</lastmod>')
+  })
+})
+
+describe('generated sitemap index', () => {
+  it('redirects the old closed-month first chunk URL without loading sitemap data', async () => {
+    const databaseCalls = mocks.select.mock.calls.length
+    const response = await getSitemapFileById('events-closed-2026-12-001')
+
+    expect(response.status).toBe(308)
+    expect(response.headers.get('location')).toBe('/sitemaps/events-closed-2026-12.xml')
+    expect(mocks.select).toHaveBeenCalledTimes(databaseCalls)
+  })
+
+  afterEach(() => {
+    useRealTimers()
+    unstubAllEnvs()
+  })
+
+  it('links to every generated chunk and preserves the first historical URL', async () => {
+    useFakeTimers()
+    jest.setSystemTime(new Date('2026-12-02T12:15:00.000Z'))
+    mocks.cacheLife.mockClear()
+    mocks.cacheTag.mockClear()
+    stubEnv('POSTGRES_URL', 'postgres://example.invalid/metadata')
+    stubEnv('SITE_URL', 'https://markets.example')
+    mocks.getPages.mockReturnValue([{ url: '/docs' }])
+    const now = new Date('2026-12-02T00:00:00.000Z')
+    const predictionRows = Array.from({ length: 1001 }, (_, index) => ({
+      event_slug: `market-${index.toString().padStart(3, '0')}`,
+      market_slug: 'will-it-happen',
+      updated_at: now,
+    }))
+    const eventRows = [
+      ...Array.from({ length: 1001 }, (_, index) => ({
+        slug: `open-${index.toString().padStart(3, '0')}`,
+        status: 'active',
+        updated_at: now,
+        has_unresolved_markets: true,
+      })),
+      ...Array.from({ length: 1001 }, (_, index) => ({
+        slug: `closed-${index.toString().padStart(3, '0')}`,
+        status: 'resolved',
+        updated_at: now,
+      })),
+    ]
+    mocks.select.mockImplementation((columns?: Record<string, unknown>) => {
+      const query = {
+        from: () => query,
+        leftJoin: () => query,
+        innerJoin: () => query,
+        where: () => query,
+        orderBy: async () => (columns?.event_slug ? predictionRows : eventRows),
+      }
+      return query
+    })
+
+    const expectedIds = [
+      'base',
+      'docs',
+      'categories',
+      'predictions-001',
+      'predictions-002',
+      'events-active-001',
+      'events-active-002',
+      'events-closed-2026-12',
+      'events-closed-2026-12-002',
+    ]
+    const response = await getSitemapIndex()
+    expect(response.headers.get('content-type')).toBe('application/xml; charset=utf-8')
+    expect(response.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=960, must-revalidate')
+    expect(response.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
+    expect(response.headers.get('vercel-cache-tag')).toBe('sitemap')
+    expect(extractSitemapUrls(await response.text())).toEqual(
+      expectedIds.map((id) => `https://markets.example/sitemaps/${id}.xml`),
+    )
+
+    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(2)
+
+    const children = await Promise.all(
+      expectedIds.slice(3).map(async (id) => {
+        const child = await getSitemapFileById(id)
+        expect(child.status).toBe(200)
+        expect(child.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=960, must-revalidate')
+        expect(child.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
+        expect(child.headers.get('vercel-cache-tag')).toBe('sitemap')
+        const xml = await child.text()
+        expect(Buffer.byteLength(xml, 'utf8')).toBeLessThan(4 * 1024 * 1024)
+        return extractSitemapUrls(xml)
+      }),
+    )
+    expect(children.every((entries) => entries.length > 0 && entries.length <= 6000)).toBe(true)
+    expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 0, revalidate: 960, expire: 1020 })
+    expect(mocks.cacheTag).toHaveBeenCalledWith('sitemap')
+    for (const offset of [0, 2, 4]) {
+      expect(new Set(children.slice(offset, offset + 2).flat()).size).toBe(6006)
+    }
+
+    const missing = await getSitemapFileById('predictions-003')
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('cache-control')).toBe('no-store')
   })
 })
