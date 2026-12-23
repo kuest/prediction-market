@@ -68,6 +68,11 @@ const config: NextConfig = {
   async redirects() {
     return [
       {
+        source: '/sitemaps/events-closed-:month(\\d{4}-\\d{2})-001.xml',
+        destination: '/sitemaps/events-closed-:month.xml',
+        permanent: true,
+      },
+      {
         source: '/docs/my-account/affiliate-program',
         destination: '/docs/my-account/rewards',
         permanent: true,
