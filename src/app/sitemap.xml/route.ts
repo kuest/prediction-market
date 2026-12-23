@@ -1,7 +1,7 @@
-import resolveSiteUrl from '@/lib/site-url'
-import { getSitemapIndexEntries } from '@/lib/sitemap'
+import { connection } from 'next/server'
 
-const XML_CONTENT_TYPE = 'application/xml; charset=utf-8'
+import { getSitemapIndex } from '@/lib/sitemap'
+import { escapeSitemapXml, sitemapXmlResponse } from '@/lib/sitemap-xml'
 
 interface SitemapIndexEntry {
   id: string
@@ -9,24 +9,23 @@ interface SitemapIndexEntry {
 }
 
 export async function GET() {
-  const siteUrl = resolveSiteUrl(process.env)
-  const indexEntries = await getSitemapIndexEntries()
-  const xml = buildSitemapIndexXml(siteUrl, indexEntries)
+  await connection()
+  const { siteUrl, entries, refreshAt } = await getSitemapIndex()
+  const xml = buildSitemapIndexXml(siteUrl, entries)
 
-  return new Response(xml, {
-    headers: {
-      'Content-Type': XML_CONTENT_TYPE,
-    },
-  })
+  return sitemapXmlResponse(xml, refreshAt)
 }
 
 function buildSitemapIndexXml(siteUrl: string, entries: SitemapIndexEntry[]): string {
   const xmlEntries = entries
     .map((entry) => {
       const loc = `${siteUrl}/sitemaps/${entry.id}.xml`
-      return ['  <sitemap>', `    <loc>${loc}</loc>`, `    <lastmod>${entry.lastmod}</lastmod>`, '  </sitemap>'].join(
-        '\n',
-      )
+      return [
+        '  <sitemap>',
+        `    <loc>${escapeSitemapXml(loc)}</loc>`,
+        `    <lastmod>${escapeSitemapXml(entry.lastmod)}</lastmod>`,
+        '  </sitemap>',
+      ].join('\n')
     })
     .join('\n')
 

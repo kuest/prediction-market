@@ -1,5 +1,7 @@
+import type { MetadataRoute } from 'next'
+
 import { and, desc, eq, exists, inArray, sql } from 'drizzle-orm'
-import { cacheTag } from 'next/cache'
+import { cacheLife, cacheTag } from 'next/cache'
 
 import type { SitemapRenderOptions, SitemapRouteEntry } from '@/lib/sitemap-partition'
 
@@ -15,20 +17,23 @@ import { buildPublicEventListVisibilityCondition } from '@/lib/event-visibility'
 import { resolveEventMarketPath, resolveEventPagePath } from '@/lib/events-routing'
 import { isDynamicHomeCategorySlug } from '@/lib/platform-routing'
 import resolveSiteUrl from '@/lib/site-url'
-import { partitionSitemapEntries } from '@/lib/sitemap-partition'
+import { getNextSitemapRefreshAt, getSitemapCacheLife } from '@/lib/sitemap-cache'
+import { buildLocalizedSitemapEntries, partitionSitemapEntries } from '@/lib/sitemap-partition'
 import { source } from '@/lib/source'
 import { isSportsAuxiliaryEventSlug } from '@/lib/sports-event-slugs'
 import { resolveCanonicalSportsSportSlug } from '@/lib/sports-slug-mapping'
 
-export const BASE_SITEMAP_ID = 'base'
+const BASE_SITEMAP_ID = 'base'
 const CATEGORIES_SITEMAP_ID = 'categories'
-export const DOCS_SITEMAP_ID = 'docs'
+const DOCS_SITEMAP_ID = 'docs'
 const PREDICTIONS_SITEMAP_PREFIX = 'predictions-'
 const PREDICTIONS_SITEMAP_PATTERN = /^predictions-(\d{3,})$/
 const ACTIVE_EVENTS_SITEMAP_PREFIX = 'events-active-'
 const ACTIVE_EVENTS_SITEMAP_PATTERN = /^events-active-(\d{3,})$/
 const CLOSED_EVENTS_SITEMAP_PREFIX = 'events-closed-'
 const CLOSED_EVENTS_SITEMAP_PATTERN = /^events-closed-(\d{4}-\d{2})(?:-(\d{3,}))?$/
+const BASE_PATHS = ['/', '/activity', '/leaderboard', '/mentions', '/portfolio', '/predictions', '/tos'] as const
+
 interface DynamicEventSitemaps {
   active: SitemapRouteEntry[]
   closedByMonth: Record<string, SitemapRouteEntry[]>
@@ -95,31 +100,46 @@ function toOptionalStringArray(value: unknown) {
     .filter(Boolean)
 }
 
-export function formatDateForSitemap(date: Date): string {
+function formatDateForSitemap(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
 
-export async function getSitemapRenderOptions(): Promise<SitemapRenderOptions> {
-  return {
+async function getSitemapSnapshot() {
+  'use cache'
+
+  const now = Date.now()
+  const refreshAt = getNextSitemapRefreshAt(now)
+  cacheLife(getSitemapCacheLife(refreshAt, now))
+  cacheTag(cacheTags.sitemap)
+
+  const options: SitemapRenderOptions = {
     siteUrl: resolveSiteUrl(process.env),
     locales: hasDatabaseEnv() ? await loadEnabledLocales() : [DEFAULT_LOCALE],
   }
-}
-
-export async function getSitemapIds(): Promise<string[]> {
-  const entries = await getSitemapIndexEntries()
-  return entries.map((entry) => entry.id)
-}
-
-export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
-  const fallbackDate = formatDateForSitemap(new Date())
-  const categoryEntries = await getCategorySitemapEntries()
-  const docsEntries = getDocsSitemapEntries(fallbackDate)
-  const options = await getSitemapRenderOptions()
-  const [predictionChunks, eventChunks] = await Promise.all([
+  const lastModified = formatDateForSitemap(new Date(now))
+  const [categoryEntries, predictionChunks, eventChunks] = await Promise.all([
+    getCategorySitemapEntries(),
     getPredictionSitemapChunks(options),
     getEventSitemapChunks(options),
   ])
+
+  return {
+    refreshAt,
+    lastModified,
+    options,
+    categoryEntries,
+    docsEntries: getDocsSitemapEntries(lastModified),
+    predictionChunks,
+    eventChunks,
+  }
+}
+
+export async function getSitemapIndex() {
+  'use cache'
+
+  const snapshot = await getSitemapSnapshot()
+  cacheLife(getSitemapCacheLife(snapshot.refreshAt))
+  const { categoryEntries, docsEntries, predictionChunks, eventChunks, lastModified: fallbackDate } = snapshot
   const entries: SitemapIndexEntry[] = [
     {
       id: BASE_SITEMAP_ID,
@@ -169,44 +189,60 @@ export async function getSitemapIndexEntries(): Promise<SitemapIndexEntry[]> {
     }
   }
 
-  return entries
+  return { siteUrl: snapshot.options.siteUrl, refreshAt: snapshot.refreshAt, entries }
 }
 
-export async function getDynamicSitemapEntriesById(
-  id: string,
-  options?: SitemapRenderOptions,
-): Promise<SitemapRouteEntry[]> {
+export async function getSitemapEntries(id: string) {
+  if (
+    id !== BASE_SITEMAP_ID &&
+    id !== DOCS_SITEMAP_ID &&
+    id !== CATEGORIES_SITEMAP_ID &&
+    !PREDICTIONS_SITEMAP_PATTERN.test(id) &&
+    !ACTIVE_EVENTS_SITEMAP_PATTERN.test(id) &&
+    !CLOSED_EVENTS_SITEMAP_PATTERN.test(id)
+  ) {
+    return null
+  }
+
+  const snapshot = await getSitemapSnapshot()
+  const entries = getSitemapRoutesById(id, snapshot)
+  if (!entries) {
+    return null
+  }
+
+  const urls: MetadataRoute.Sitemap = entries.flatMap((entry) => buildLocalizedSitemapEntries(entry, snapshot.options))
+  return { urls, refreshAt: snapshot.refreshAt }
+}
+
+function getSitemapRoutesById(id: string, snapshot: Awaited<ReturnType<typeof getSitemapSnapshot>>) {
+  if (id === BASE_SITEMAP_ID) {
+    return BASE_PATHS.map((path) => ({ path, lastModified: snapshot.lastModified }))
+  }
+
   if (id === DOCS_SITEMAP_ID) {
-    return getDocsSitemapEntries(formatDateForSitemap(new Date()))
+    return snapshot.docsEntries
   }
 
   if (id === CATEGORIES_SITEMAP_ID) {
-    return getCategorySitemapEntries()
+    return snapshot.categoryEntries
   }
 
   const predictionChunkIndex = extractPredictionChunkIndex(id)
+  if (predictionChunkIndex !== null && id === formatPredictionSitemapId(predictionChunkIndex)) {
+    return snapshot.predictionChunks[predictionChunkIndex - 1] ?? null
+  }
+
   const activeChunkIndex = extractActiveChunkIndex(id)
+  if (activeChunkIndex !== null && id === formatActiveSitemapId(activeChunkIndex)) {
+    return snapshot.eventChunks.active[activeChunkIndex - 1] ?? null
+  }
+
   const closedSitemapId = extractClosedSitemapId(id)
-  if (predictionChunkIndex === null && activeChunkIndex === null && !closedSitemapId) {
-    return []
+  if (closedSitemapId && id === formatClosedSitemapId(closedSitemapId.monthKey, closedSitemapId.chunkIndex)) {
+    return snapshot.eventChunks.closedByMonth[closedSitemapId.monthKey]?.[closedSitemapId.chunkIndex - 1] ?? null
   }
 
-  const renderOptions = options ?? (await getSitemapRenderOptions())
-  if (predictionChunkIndex !== null) {
-    const chunks = await getPredictionSitemapChunks(renderOptions)
-    return chunks[predictionChunkIndex - 1] ?? []
-  }
-
-  const eventChunks = await getEventSitemapChunks(renderOptions)
-  if (activeChunkIndex !== null) {
-    return eventChunks.active[activeChunkIndex - 1] ?? []
-  }
-
-  if (!closedSitemapId) {
-    return []
-  }
-
-  return eventChunks.closedByMonth[closedSitemapId.monthKey]?.[closedSitemapId.chunkIndex - 1] ?? []
+  return null
 }
 
 export function buildDocsSitemapEntries(pages: readonly DocsSitemapPage[], lastModified: string): SitemapRouteEntry[] {
@@ -277,9 +313,6 @@ async function getCategorySitemapEntries(): Promise<SitemapRouteEntry[]> {
 }
 
 async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promise<SitemapRouteEntry[][]> {
-  'use cache'
-
-  cacheTag(cacheTags.sitemap)
   if (!hasDatabaseEnv()) {
     return []
   }
@@ -355,9 +388,6 @@ async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promis
 }
 
 async function getEventSitemapChunks(options: SitemapRenderOptions): Promise<EventSitemapChunks> {
-  'use cache'
-
-  cacheTag(cacheTags.sitemap)
   if (!hasDatabaseEnv()) {
     return {
       active: [],

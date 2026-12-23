@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { resolveSitemap } from 'next/dist/build/webpack/loaders/metadata/resolve-route-data'
 
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import { buildLocalizedSitemapEntries, partitionSitemapEntries } from '@/lib/sitemap-partition'
+import { buildSitemapXml } from '@/lib/sitemap-xml'
 
 const options = {
   siteUrl: 'https://markets.example',
@@ -11,13 +11,13 @@ const options = {
 
 describe('sitemap partitions', () => {
   it('counts localized URLs and keeps each route and its alternates together', () => {
-    const entries = Array.from({ length: 501 }, (_, index) => ({
+    const entries = Array.from({ length: 6001 }, (_, index) => ({
       path: `/event/example-${index}`,
       lastModified: '2026-12-01',
     }))
-    const chunks = partitionSitemapEntries(entries, options)
+    const chunks = partitionSitemapEntries(entries, { ...options, locales: options.locales.slice(0, 1) })
 
-    expect(chunks.map((chunk) => chunk.length)).toEqual([500, 1])
+    expect(chunks.map((chunk) => chunk.length)).toEqual([6000, 1])
     expect(chunks.flat()).toEqual(entries)
     expect(buildLocalizedSitemapEntries(entries[0], options)).toContainEqual({
       url: 'https://markets.example/pt/event/example-0',
@@ -45,7 +45,7 @@ describe('sitemap partitions', () => {
     expect(chunks.flat()).toEqual(entries)
     for (const chunk of chunks) {
       const localized = chunk.flatMap((entry) => buildLocalizedSitemapEntries(entry, options))
-      expect(Buffer.byteLength(resolveSitemap(localized), 'utf8')).toBeLessThan(20 * 1024 * 1024)
+      expect(Buffer.byteLength(buildSitemapXml(localized), 'utf8')).toBeLessThan(4 * 1024 * 1024)
     }
   })
 

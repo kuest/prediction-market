@@ -68,6 +68,11 @@ const config: NextConfig = {
   async redirects() {
     return [
       {
+        source: '/sitemaps/sitemap/:id.xml',
+        destination: '/sitemaps/:id.xml',
+        permanent: true,
+      },
+      {
         source: '/sitemaps/events-closed-:month(\\d{4}-\\d{2})-001.xml',
         destination: '/sitemaps/events-closed-:month.xml',
         permanent: true,
@@ -103,10 +108,6 @@ const config: NextConfig = {
       {
         source: '/:locale/docs/:path*.md',
         destination: '/llms.md/:path*',
-      },
-      {
-        source: '/sitemaps/:id.xml',
-        destination: '/sitemaps/sitemap/:id.xml',
       },
       {
         source: '/@:username',

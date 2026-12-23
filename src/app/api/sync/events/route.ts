@@ -208,7 +208,6 @@ interface ProcessMarketResult {
   changed: boolean
   translationSourceChanged: boolean
   listAffectingChange: boolean
-  urlSetChanged: boolean
   skippedExpired: boolean
 }
 
@@ -218,7 +217,6 @@ interface ProcessEventResult {
   translationSourceChanged: boolean
   seriesSlugsForCacheInvalidation: string[]
   listAffectingChange: boolean
-  urlSetChanged: boolean
   sportsSourceCandidate: SportsSourceCandidate | null
 }
 
@@ -226,7 +224,6 @@ interface ProcessMarketDataResult {
   eventIdForStatusUpdate: string
   eventIdsForHiddenSync: string[]
   marketChanged: boolean
-  urlSetChanged: boolean
 }
 
 type MarketMappingDatabase = Pick<typeof db, 'insert' | 'select' | 'update'>
@@ -541,7 +538,6 @@ async function syncMarkets(
   const eventIdsNeedingCacheInvalidation = new Set<string>()
   const seriesSlugsNeedingCacheInvalidation = new Set<string>()
   let shouldInvalidateListCache = false
-  let shouldInvalidateSitemap = false
   const runtimeState: SyncRuntimeState = {
     eventTagSlugsByEventId: new Map(),
   }
@@ -621,9 +617,6 @@ async function syncMarkets(
         if (processResult.listAffectingChange) {
           shouldInvalidateListCache = true
         }
-        if (processResult.urlSetChanged) {
-          shouldInvalidateSitemap = true
-        }
         processedCount++
         lastPersistableCursor = conditionCursor
         console.log(`✅ Processed market: ${condition.id}`)
@@ -667,7 +660,6 @@ async function syncMarkets(
       }
       if (changedEventIds.length > 0) {
         shouldInvalidateListCache = true
-        shouldInvalidateSitemap = true
       }
       eventIdsNeedingStatusUpdate.clear()
     }
@@ -691,7 +683,6 @@ async function syncMarkets(
     }
     if (changedEventIds.length > 0) {
       shouldInvalidateListCache = true
-      shouldInvalidateSitemap = true
     }
     eventIdsNeedingStatusUpdate.clear()
   }
@@ -707,12 +698,10 @@ async function syncMarkets(
   if (
     eventIdsNeedingCacheInvalidation.size > 0 ||
     seriesSlugsNeedingCacheInvalidation.size > 0 ||
-    shouldInvalidateListCache ||
-    shouldInvalidateSitemap
+    shouldInvalidateListCache
   ) {
     const invalidationSummary = await invalidateEventCaches(Array.from(eventIdsNeedingCacheInvalidation), {
       includeList: shouldInvalidateListCache,
-      includeSitemap: shouldInvalidateSitemap,
       seriesSlugs: Array.from(seriesSlugsNeedingCacheInvalidation),
     })
     console.log('🧹 Event cache invalidation summary:', invalidationSummary)
@@ -908,7 +897,6 @@ async function processMarket(
       changed: false,
       translationSourceChanged: false,
       listAffectingChange: false,
-      urlSetChanged: false,
       skippedExpired: true,
     }
   }
@@ -956,7 +944,6 @@ async function processMarket(
     changed,
     translationSourceChanged: eventResult.translationSourceChanged,
     listAffectingChange: eventResult.listAffectingChange || hiddenChanged,
-    urlSetChanged: eventResult.urlSetChanged || marketResult.urlSetChanged,
     skippedExpired: false,
   }
 }
@@ -1500,7 +1487,6 @@ async function processEvent(
         ? getSeriesSlugsForCacheInvalidation(previousSeriesSlug, eventSeriesSlug)
         : [],
       listAffectingChange,
-      urlSetChanged: false,
       sportsSourceCandidate,
     }
   }
@@ -1598,7 +1584,6 @@ async function processEvent(
     translationSourceChanged: true,
     seriesSlugsForCacheInvalidation: getSeriesSlugsForCacheInvalidation(null, eventSeriesSlug),
     listAffectingChange: true,
-    urlSetChanged: true,
     sportsSourceCandidate,
   }
 }
@@ -1725,7 +1710,6 @@ async function processMarketData(
       eventIdForStatusUpdate,
       eventIdsForHiddenSync: [],
       marketChanged: payoutsChanged || mirrorStatusChanged,
-      urlSetChanged: false,
     }
   }
 
@@ -1941,16 +1925,10 @@ async function processMarketData(
     await syncMissingOnChainResolvedPayouts(market.id)
   }
 
-  const incomingSlug = String(metadata.slug ?? '').trim()
-  const previousSlug = (existingMarket?.slug ?? '').trim()
-  const urlSetChanged =
-    (!marketAlreadyExists && incomingSlug.length > 0) || (marketAlreadyExists && incomingSlug !== previousSlug)
-
   return {
     eventIdForStatusUpdate,
     eventIdsForHiddenSync: Array.from(eventIdsForHiddenSync),
     marketChanged: true,
-    urlSetChanged,
   }
 }
 
@@ -2229,19 +2207,15 @@ function resolveStoredEventIconReference(value: unknown) {
 
 async function invalidateEventCaches(
   eventIds: string[],
-  options: { includeList?: boolean; includeSitemap?: boolean; seriesSlugs?: string[] } = {},
+  options: { includeList?: boolean; seriesSlugs?: string[] } = {},
 ) {
   const uniqueEventIds = Array.from(new Set(eventIds.filter(Boolean)))
   const listTagInvalidated = options.includeList === true
-  const sitemapTagInvalidated = options.includeSitemap === true
   const homeFeaturedTagInvalidated = listTagInvalidated
   const seriesSlugsToInvalidate = new Set(normalizeSeriesSlugsForCacheInvalidation(options.seriesSlugs ?? []))
   if (listTagInvalidated) {
     revalidateTag(cacheTags.eventsList, { expire: 0 })
     revalidateTag(cacheTags.homeFeaturedEvents, { expire: 0 })
-  }
-  if (sitemapTagInvalidated) {
-    revalidateTag(cacheTags.sitemap, { expire: 0 })
   }
 
   if (uniqueEventIds.length === 0) {
@@ -2251,7 +2225,6 @@ async function invalidateEventCaches(
 
     return {
       listTagInvalidated,
-      sitemapTagInvalidated,
       homeFeaturedTagInvalidated,
       eventTagInvalidations: 0,
       seriesEventsTagInvalidations: seriesSlugsToInvalidate.size,
@@ -2284,7 +2257,6 @@ async function invalidateEventCaches(
 
   return {
     listTagInvalidated,
-    sitemapTagInvalidated,
     homeFeaturedTagInvalidated,
     eventTagInvalidations,
     seriesEventsTagInvalidations: seriesSlugsToInvalidate.size,

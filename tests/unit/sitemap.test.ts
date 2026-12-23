@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import * as actualNextCache from 'next/cache'
+import * as actualNextServer from 'next/server'
 
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import { buildSportsSlugResolver } from '@/lib/sports-slug-mapping'
@@ -8,6 +9,7 @@ import { hoisted, stubEnv, unstubAllEnvs, useFakeTimers, useRealTimers } from '.
 
 const mocks = hoisted(() => ({
   cacheTag: mock(),
+  cacheLife: mock(),
   getPages: mock(),
   select: mock(),
 }))
@@ -15,7 +17,13 @@ const mocks = hoisted(() => ({
 void mock.module('next/cache', () => ({
   ...actualNextCache,
   cacheTag: (...args: any[]) => mocks.cacheTag(...args),
+  cacheLife: (...args: any[]) => mocks.cacheLife(...args),
   unstable_cache: (callback: (...args: any[]) => unknown) => callback,
+}))
+
+void mock.module('next/server', () => ({
+  ...actualNextServer,
+  connection: async () => {},
 }))
 
 void mock.module('@/lib/source', () => ({
@@ -32,16 +40,28 @@ void mock.module('@/lib/db/queries/tag', () => ({
   TagRepository: { getMainTags: async () => ({ data: [] }) },
 }))
 void mock.module('@/i18n/locale-settings', () => ({
-  loadEnabledLocales: async () => [...SUPPORTED_LOCALES],
+  loadEnabledLocales: async () => SUPPORTED_LOCALES.slice(0, 6),
 }))
 
 const { GET: getSitemapIndex } = await import('@/app/sitemap.xml/route')
-const { default: getSitemap, generateSitemaps } = await import('@/app/sitemaps/sitemap')
-const { DOCS_SITEMAP_ID, buildDocsSitemapEntries, getDynamicSitemapEntriesById } = await import('@/lib/sitemap')
+const { GET: getSitemapFile } = await import('@/app/sitemaps/[file]/route')
+const { buildDocsSitemapEntries } = await import('@/lib/sitemap')
+
+function getSitemapFileById(id: string) {
+  const file = `${id}.xml`
+  return getSitemapFile(new Request(`https://markets.example/sitemaps/${file}`), {
+    params: Promise.resolve({ file }),
+  })
+}
+
+function extractSitemapUrls(xml: string) {
+  return [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])
+}
 
 describe('sitemap docs entries', () => {
   beforeEach(() => {
     mocks.cacheTag.mockReset()
+    mocks.cacheLife.mockReset()
     mocks.getPages.mockReset()
     mocks.select.mockReset()
   })
@@ -75,36 +95,44 @@ describe('sitemap docs entries', () => {
     jest.setSystemTime(new Date('2026-04-27T12:00:00.000Z'))
     mocks.getPages.mockReturnValue([{ url: '/docs' }, { url: '/docs/api-reference/rate-limits' }])
 
-    await expect(getDynamicSitemapEntriesById(DOCS_SITEMAP_ID)).resolves.toEqual([
-      { path: '/docs', lastModified: '2026-04-27' },
-      { path: '/docs/api-reference/rate-limits', lastModified: '2026-04-27' },
+    stubEnv('SITE_URL', 'https://markets.example')
+    const xml = await (await getSitemapFileById('docs')).text()
+    expect(extractSitemapUrls(xml)).toEqual([
+      'https://markets.example/docs',
+      'https://markets.example/docs/api-reference/rate-limits',
     ])
+    expect(xml).toContain('<lastmod>2026-04-27</lastmod>')
   })
 })
 
 describe('generated sitemap index', () => {
   afterEach(() => {
+    useRealTimers()
     unstubAllEnvs()
   })
 
   it('links to every generated chunk and preserves the first historical URL', async () => {
+    useFakeTimers()
+    jest.setSystemTime(new Date('2026-12-02T12:15:00.000Z'))
+    mocks.cacheLife.mockClear()
+    mocks.cacheTag.mockClear()
     stubEnv('POSTGRES_URL', 'postgres://example.invalid/metadata')
     stubEnv('SITE_URL', 'https://markets.example')
     mocks.getPages.mockReturnValue([{ url: '/docs' }])
     const now = new Date('2026-12-02T00:00:00.000Z')
-    const predictionRows = Array.from({ length: 501 }, (_, index) => ({
+    const predictionRows = Array.from({ length: 1001 }, (_, index) => ({
       event_slug: `market-${index.toString().padStart(3, '0')}`,
       market_slug: 'will-it-happen',
       updated_at: now,
     }))
     const eventRows = [
-      ...Array.from({ length: 501 }, (_, index) => ({
+      ...Array.from({ length: 1001 }, (_, index) => ({
         slug: `open-${index.toString().padStart(3, '0')}`,
         status: 'active',
         updated_at: now,
         has_unresolved_markets: true,
       })),
-      ...Array.from({ length: 501 }, (_, index) => ({
+      ...Array.from({ length: 1001 }, (_, index) => ({
         slug: `closed-${index.toString().padStart(3, '0')}`,
         status: 'resolved',
         updated_at: now,
@@ -134,18 +162,33 @@ describe('generated sitemap index', () => {
     ]
     const response = await getSitemapIndex()
     expect(response.headers.get('content-type')).toBe('application/xml; charset=utf-8')
-    expect([...(await response.text()).matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])).toEqual(
+    expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+    expect(response.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
+    expect(response.headers.get('vercel-cache-tag')).toBe('sitemap')
+    expect(extractSitemapUrls(await response.text())).toEqual(
       expectedIds.map((id) => `https://markets.example/sitemaps/${id}.xml`),
     )
-    expect(await generateSitemaps()).toEqual(expectedIds.map((id) => ({ id })))
 
-    const children = await Promise.all(expectedIds.slice(3).map((id) => getSitemap({ id: Promise.resolve(id) })))
-    expect(children.map((entries) => entries.length)).toEqual([6000, 12, 6000, 12, 6000, 12])
+    const children = await Promise.all(
+      expectedIds.slice(3).map(async (id) => {
+        const child = await getSitemapFileById(id)
+        expect(child.status).toBe(200)
+        expect(child.headers.get('vercel-cdn-cache-control')).toBe('public, max-age=960')
+        expect(child.headers.get('vercel-cache-tag')).toBe('sitemap')
+        const xml = await child.text()
+        expect(Buffer.byteLength(xml, 'utf8')).toBeLessThan(4 * 1024 * 1024)
+        return extractSitemapUrls(xml)
+      }),
+    )
+    expect(children.every((entries) => entries.length > 0 && entries.length <= 6000)).toBe(true)
+    expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 0, revalidate: 960, expire: 1020 })
+    expect(mocks.cacheTag).toHaveBeenCalledWith('sitemap')
     for (const offset of [0, 2, 4]) {
-      const urls = children.slice(offset, offset + 2).flatMap((rows) => rows.map(({ url }) => url))
-      expect(new Set(urls).size).toBe(6012)
+      expect(new Set(children.slice(offset, offset + 2).flat()).size).toBe(6006)
     }
 
-    expect(await getSitemap({ id: Promise.resolve('predictions-003') })).toEqual([])
+    const missing = await getSitemapFileById('predictions-003')
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('cache-control')).toBe('no-store')
   })
 })

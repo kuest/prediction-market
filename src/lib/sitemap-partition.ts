@@ -16,7 +16,8 @@ export interface SitemapRenderOptions {
 }
 
 const MAX_LOCALIZED_URLS = 6_000
-const TARGET_XML_BYTES = 20 * 1024 * 1024
+// Leave room below the hosting platform's 4.5 MB buffered response limit.
+const TARGET_XML_BYTES = 4 * 1024 * 1024
 const XML_DOCUMENT_OVERHEAD_BYTES = 1024
 const XML_URL_MARKUP_BYTES = 96
 const XML_ALTERNATE_MARKUP_BYTES = 80
