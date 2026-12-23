@@ -106,6 +106,15 @@ describe('sitemap docs entries', () => {
 })
 
 describe('generated sitemap index', () => {
+  it('redirects the old closed-month first chunk URL without loading sitemap data', async () => {
+    const databaseCalls = mocks.select.mock.calls.length
+    const response = await getSitemapFileById('events-closed-2026-12-001')
+
+    expect(response.status).toBe(308)
+    expect(response.headers.get('location')).toBe('/sitemaps/events-closed-2026-12.xml')
+    expect(mocks.select).toHaveBeenCalledTimes(databaseCalls)
+  })
+
   afterEach(() => {
     useRealTimers()
     unstubAllEnvs()
@@ -168,6 +177,8 @@ describe('generated sitemap index', () => {
     expect(extractSitemapUrls(await response.text())).toEqual(
       expectedIds.map((id) => `https://markets.example/sitemaps/${id}.xml`),
     )
+
+    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(2)
 
     const children = await Promise.all(
       expectedIds.slice(3).map(async (id) => {

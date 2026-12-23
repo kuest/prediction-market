@@ -139,6 +139,7 @@ export async function getSitemapIndex() {
 
   const snapshot = await getSitemapSnapshot()
   cacheLife(getSitemapCacheLife(snapshot.refreshAt))
+  cacheTag(cacheTags.sitemap)
   const { categoryEntries, docsEntries, predictionChunks, eventChunks, lastModified: fallbackDate } = snapshot
   const entries: SitemapIndexEntry[] = [
     {
