@@ -43,8 +43,10 @@ NOT external systems: props, state, derived values, user events.
 - **Chaining effects?** → Move cascade into one event handler
 - **Subscribing to external store?** → useSyncExternalStore
 
-If none apply and the answer is genuinely "yes, external system,"
-then useEffect is correct.
+If none apply and the answer is genuinely "yes, external system," choose the
+appropriate effect hook: use useEffect for synchronization that can happen after
+paint, and use useLayoutEffect when a DOM measurement must be applied before
+paint to avoid flicker.
 
 ### Rules
 
