@@ -1,4 +1,8 @@
+import type { SQL } from 'drizzle-orm'
+
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
+import { getTableName } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 
 import {
   hoisted,
@@ -19,6 +23,10 @@ const mocks = hoisted(() => ({
   refreshAllowedMarketCreatorSiteSources: mock(),
   select: mock(),
   update: mock(),
+  insert: mock(),
+  transaction: mock(),
+  revalidateTag: mock(),
+  syncPayouts: mock(),
 }))
 
 void mock.module('@/lib/auth-cron', () => ({
@@ -38,11 +46,23 @@ void mock.module('@/lib/drizzle', () => ({
   db: {
     select: (...args: any[]) => mocks.select(...args),
     update: (...args: any[]) => mocks.update(...args),
+    insert: (...args: any[]) => mocks.insert(...args),
+    transaction: (...args: any[]) => mocks.transaction(...args),
   },
 }))
 
 void mock.module('@/lib/event-sync-settings', () => ({
   loadAutoDeployNewEventsEnabled: (...args: any[]) => mocks.loadAutoDeployNewEventsEnabled(...args),
+}))
+
+const nextCache = await import('next/cache')
+void mock.module('next/cache', () => ({
+  ...nextCache,
+  revalidateTag: (...args: any[]) => mocks.revalidateTag(...args),
+}))
+
+void mock.module('@/lib/resolution-payout-sync', () => ({
+  syncMissingOnChainResolvedPayouts: (...args: any[]) => mocks.syncPayouts(...args),
 }))
 
 function makeSelectChain(result: unknown[]) {
@@ -79,6 +99,10 @@ describe('sync events route', () => {
     mocks.refreshAllowedMarketCreatorSiteSources.mockReset()
     mocks.select.mockReset()
     mocks.update.mockReset()
+    mocks.insert.mockReset()
+    mocks.transaction.mockReset()
+    mocks.revalidateTag.mockReset()
+    mocks.syncPayouts.mockReset()
   })
 
   afterEach(() => {
@@ -403,6 +427,160 @@ describe('sync events route', () => {
     expect(isMarketMetadataExpired({ event: { end_time: '2026-08-02T12:00:00.000Z' } }, now)).toBe(false)
     expect(isMarketMetadataExpired({ event: {} }, now)).toBe(false)
   })
+
+  it.each(['timestamp', 'metadata-retry', 'condition', 'outcome', 'payout', 'partial-failure'])(
+    'invalidates a resolved event for changed data or a partial failure (%s)',
+    async (change) => {
+      const createdAt = '1785758300'
+      const updatedAt = '1785758400'
+      const creator = '0xabcdef0000000000000000000000000000000001'
+      const metadataHash = 'A'.repeat(43)
+      const metadata = {
+        name: 'Bitcoin up or down',
+        slug: 'btc-15m',
+        outcomes: [{ outcome: 'Up' }, { outcome: 'Down' }],
+        event: { title: 'Bitcoin up or down', slug: 'btc-15m' },
+      }
+      const oldTimestamp = new Date(Number(createdAt) * 1000)
+      const storedTimestamp = change === 'metadata-retry' ? new Date(Number(updatedAt) * 1000) : oldTimestamp
+      const storedMetadata = change === 'metadata-retry' ? { ...metadata, name: 'Old title' } : metadata
+      const upserts: Array<{ table: string; setWhere: SQL }> = []
+      const changedTables: Record<string, string> = {
+        'metadata-retry': 'markets',
+        condition: 'conditions',
+        outcome: 'outcomes',
+        'partial-failure': 'markets',
+      }
+      const updates: unknown[] = []
+      mocks.isCronAuthorized.mockReturnValue(true)
+      mocks.loadAllowedMarketCreatorWallets.mockResolvedValue({ data: [creator], error: null })
+      mocks.loadAutoDeployNewEventsEnabled.mockResolvedValue(false)
+      mocks.refreshAllowedMarketCreatorSiteSources.mockResolvedValue({ errors: [] })
+      if (change === 'partial-failure') {
+        mocks.syncPayouts.mockRejectedValue(new Error('Failed to read payout'))
+      } else {
+        mocks.syncPayouts.mockResolvedValue(change === 'payout')
+      }
+      mocks.fetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            data: {
+              conditions: [
+                {
+                  id: 'condition',
+                  oracle: 'oracle',
+                  questionId: 'question',
+                  resolved: true,
+                  metadataHash,
+                  creator,
+                  creationTimestamp: createdAt,
+                  updatedAt,
+                },
+              ],
+            },
+          }),
+        })
+        .mockResolvedValueOnce(Response.json(metadata))
+
+      mocks.select.mockImplementation((fields: Record<string, unknown>) => {
+        let rows: unknown[] = []
+        if ('oracle' in fields) {
+          rows = [
+            {
+              oracle: 'oracle',
+              question_id: 'question',
+              resolved: true,
+              metadata_hash: metadataHash,
+              creator,
+              updated_at: storedTimestamp,
+            },
+          ]
+        } else if ('start_date' in fields) {
+          rows = [
+            {
+              id: 'event-id',
+              title: metadata.event.title,
+              created_at: oldTimestamp,
+              enable_neg_risk: false,
+              neg_risk_augmented: false,
+              neg_risk: false,
+            },
+          ]
+        } else if ('polymarket_condition_id' in fields) {
+          rows = [
+            {
+              condition_id: 'condition',
+              event_id: 'event-id',
+              is_resolved: true,
+              metadata: JSON.stringify(storedMetadata),
+              updated_at: storedTimestamp,
+            },
+          ]
+        } else if ('isPolymarketMirror' in fields) {
+          rows = [{ isPolymarketMirror: false }]
+        } else if ('resolved_at' in fields) {
+          rows = [{ id: 'event-id', status: 'resolved', resolved_at: oldTimestamp }]
+        } else if ('is_active' in fields) {
+          rows = [{ event_id: 'event-id', is_active: false, is_resolved: true }]
+        } else if ('series_slug' in fields && 'slug' in fields) {
+          rows = [{ slug: 'btc-15m', series_slug: null }]
+        }
+        return {
+          from: () => ({
+            where: () =>
+              Object.assign(Promise.resolve(rows), {
+                limit: async () => rows,
+                orderBy: () => ({ limit: async () => rows }),
+              }),
+          }),
+        }
+      })
+      mocks.update.mockImplementation(() => makeUpdateChain([{ id: 'sync-row' }], (payload) => updates.push(payload)))
+      mocks.insert.mockImplementation((table) => ({
+        values: () => ({
+          onConflictDoUpdate: ({ setWhere }: { setWhere: SQL }) => {
+            const tableName = getTableName(table)
+            upserts.push({ table: tableName, setWhere })
+            return { returning: async () => (tableName === changedTables[change] ? [{ id: 'condition' }] : []) }
+          },
+        }),
+      }))
+      mocks.transaction.mockImplementation(async (callback) =>
+        callback({ select: mocks.select, insert: mocks.insert, update: mocks.update }),
+      )
+
+      const { GET } = await import('@/app/api/sync/events/route')
+      const { cacheTags } = await import('@/lib/cache-tags')
+      const response = await GET(
+        new Request('https://example.com/api/sync/events', { headers: { authorization: 'Bearer cron-secret' } }),
+      )
+
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toMatchObject(
+        change === 'partial-failure'
+          ? { processed: 0, errors: 1, errorDetails: [{ conditionId: 'condition', error: 'Failed to read payout' }] }
+          : { processed: 1, errors: 0 },
+      )
+      expect(upserts.map(({ table }) => table)).toEqual(
+        change === 'metadata-retry' ? ['markets', 'outcomes'] : ['conditions', 'markets', 'outcomes'],
+      )
+      for (const { setWhere } of upserts) {
+        const { sql } = new PgDialect().sqlToQuery(setWhere)
+        expect(sql).toContain('IS DISTINCT FROM excluded.')
+        expect(sql).not.toContain('updated_at')
+      }
+      expect(updates).toContainEqual(
+        expect.objectContaining({ cursor_updated_at: BigInt(updatedAt), cursor_id: 'condition' }),
+      )
+      expect(mocks.syncPayouts).toHaveBeenCalledWith('condition')
+      if (change === 'timestamp') {
+        expect(mocks.revalidateTag).not.toHaveBeenCalled()
+      } else {
+        expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('btc-15m'), { expire: 0 })
+      }
+    },
+  )
 
   it('hits the PnL subgraph and exits cleanly when no markets are returned', async () => {
     const updatePayloads: unknown[] = []

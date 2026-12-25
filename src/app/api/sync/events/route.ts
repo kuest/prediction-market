@@ -1,4 +1,6 @@
-import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import type { Table } from 'drizzle-orm'
+
+import { and, eq, getColumns, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { revalidateTag } from 'next/cache'
 
 import type { SportsSourceCandidate } from '@/lib/sports-source'
@@ -603,7 +605,7 @@ async function syncMarkets(
           continue
         }
         translationSourceChanged ||= processResult.translationSourceChanged
-        if (processResult.eventIdForStatusUpdate && processResult.changed) {
+        if (processResult.eventIdForStatusUpdate) {
           eventIdsNeedingStatusUpdate.add(processResult.eventIdForStatusUpdate)
         }
         if (processResult.changed) {
@@ -918,7 +920,15 @@ async function processMarket(
     eventResult.eventId,
     timestamps,
     eventResult.sportsSourceCandidate,
-  )
+  ).catch(async (error) => {
+    await invalidateEventCaches([eventResult.eventId], {
+      includeList: eventResult.listAffectingChange,
+      seriesSlugs: eventResult.seriesSlugsForCacheInvalidation,
+    }).catch((invalidationError) =>
+      console.error('Failed to invalidate partially synchronized event:', invalidationError),
+    )
+    throw error
+  })
   const hiddenSyncResults = await Promise.all(
     marketResult.eventIdsForHiddenSync.map(async (eventId) => ({
       eventId,
@@ -938,7 +948,7 @@ async function processMarket(
   }
 
   return {
-    eventIdForStatusUpdate: changed ? marketResult.eventIdForStatusUpdate : null,
+    eventIdForStatusUpdate: marketResult.eventIdForStatusUpdate,
     eventIdsForCacheInvalidation: changed ? Array.from(eventIdsForCacheInvalidation) : [],
     seriesSlugsForCacheInvalidation: changed ? eventResult.seriesSlugsForCacheInvalidation : [],
     changed,
@@ -983,6 +993,19 @@ async function syncEventHiddenFromArchivedMarkets(eventId: string): Promise<bool
   await db.update(eventsTable).set({ is_hidden: shouldHide, updated_at: new Date() }).where(eq(eventsTable.id, eventId))
 
   return true
+}
+
+function changedSyncFields(table: Table, values: Record<string, unknown>, useExcluded = true) {
+  const columns = getColumns(table)
+  return or(
+    ...Object.entries(values)
+      .filter(([key, value]) => key !== 'updated_at' && value !== undefined)
+      .map(([key, value]) => {
+        const column = columns[key]
+        const incoming = useExcluded ? sql`excluded.${sql.identifier(column.name)}` : sql.param(value, column)
+        return sql`${column} IS DISTINCT FROM ${incoming}`
+      }),
+  )
 }
 
 async function processCondition(market: SubgraphCondition, timestamps: MarketTimestamps): Promise<boolean> {
@@ -1053,16 +1076,18 @@ async function processCondition(market: SubgraphCondition, timestamps: MarketTim
     return false
   }
 
-  await db
+  const changedRows = await db
     .insert(conditionsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [conditionsTable.id],
       set: payload,
+      setWhere: changedSyncFields(conditionsTable, payload),
     })
+    .returning({ id: conditionsTable.id })
 
   console.log(`Processed condition: ${market.id}`)
-  return true
+  return changedRows.length > 0
 }
 
 function normalizeTimestamp(rawValue: unknown): string | null {
@@ -1445,7 +1470,7 @@ async function processEvent(
       }
     }
 
-    await upsertEventSportsMetadata(existingEvent.id, {
+    const sportsChanged = await upsertEventSportsMetadata(existingEvent.id, {
       sports_event_id: sportsEventId,
       sports_event_slug: sportsEventSlug,
       sports_parent_event_id: sportsParentEventId,
@@ -1477,6 +1502,7 @@ async function processEvent(
       sports_source_payload: sportsSourcePayload,
       sports_source_selected_at: sportsSourceSelectedAt,
     })
+    eventChanged ||= sportsChanged
 
     console.log(`Event ${eventSlug} already exists, using existing ID: ${existingEvent.id}`)
     return {
@@ -1667,10 +1693,19 @@ async function processMarketData(
     (shouldDownloadMarketIcon(existingMarket, marketIconReference) || shouldUseCanonicalMarketIcon),
   )
   const marketClarifications = resolveMarketClarificationsUpdate(metadata, existingMarket?.metadata)
+  const storedMetadata = { ...metadata }
+  delete storedMetadata.mirror_condition_id
+  delete storedMetadata.mirror_outcome_token_ids
+  delete storedMetadata.market_clarifications
+  if (marketClarifications.notes !== undefined) {
+    storedMetadata.market_clarifications = marketClarifications.notes
+  }
+  const serializedMetadata = JSON.stringify(storedMetadata)
   const marketNeedsUpdate =
     !existingMarket ||
     !Number.isFinite(existingUpdatedAtMs) ||
     incomingUpdatedAtMs > existingUpdatedAtMs ||
+    existingMarket.metadata !== serializedMetadata ||
     existingMarket.event_id !== eventId ||
     existingMarket.is_resolved !== market.resolved ||
     (hasPolymarketConditionIdField &&
@@ -1779,13 +1814,6 @@ async function processMarketData(
   const sportsTeams = sportsAssets.teams
   const sportsTeamLogoUrls = sportsAssets.logo_urls
   const normalizedMarketEndTime = normalizeTimestamp(metadata.end_time)
-  const storedMetadata = { ...metadata }
-  delete storedMetadata.mirror_condition_id
-  delete storedMetadata.mirror_outcome_token_ids
-  delete storedMetadata.market_clarifications
-  if (marketClarifications.notes !== undefined) {
-    storedMetadata.market_clarifications = marketClarifications.notes
-  }
 
   const conditionUpdate: Record<string, any> = {}
   if (umaRequestTxHash) {
@@ -1806,8 +1834,14 @@ async function processMarketData(
   if (mirrorUmaOracleAddress) {
     conditionUpdate.mirror_uma_oracle_address = mirrorUmaOracleAddress
   }
+  let marketChanged = false
   if (Object.keys(conditionUpdate).length > 0) {
-    await db.update(conditionsTable).set(conditionUpdate).where(eq(conditionsTable.id, market.id))
+    const changedRows = await db
+      .update(conditionsTable)
+      .set(conditionUpdate)
+      .where(and(eq(conditionsTable.id, market.id), changedSyncFields(conditionsTable, conditionUpdate, false)))
+      .returning({ id: conditionsTable.id })
+    marketChanged = changedRows.length > 0
   }
 
   const marketData: typeof marketsTable.$inferInsert = {
@@ -1822,7 +1856,7 @@ async function processMarketData(
     slug: String(metadata.slug),
     short_title: normalizeStringField(metadata.short_title),
     icon_url: iconUrl ?? (existingMarket?.icon_url || null),
-    metadata: JSON.stringify(storedMetadata),
+    metadata: serializedMetadata,
     question: question ?? null,
     market_rules: marketRules ?? null,
     resolution_source: resolutionSource ?? null,
@@ -1844,22 +1878,26 @@ async function processMarketData(
 
   try {
     await db.transaction(async (transaction) => {
-      await transaction
+      const changedRows = await transaction
         .insert(marketsTable)
         .values(marketData)
         .onConflictDoUpdate({
           target: [marketsTable.condition_id],
           set: marketData,
+          setWhere: changedSyncFields(marketsTable, marketData),
         })
+        .returning({ id: marketsTable.condition_id })
+      marketChanged ||= changedRows.length > 0
 
       if (metadata.outcomes?.length > 0) {
-        await processOutcomes(
+        const outcomesChanged = await processOutcomes(
           market.id,
           metadata.outcomes,
           polymarketTokenIds,
           shouldSyncPolymarketTokenIds,
           transaction,
         )
+        marketChanged ||= outcomesChanged
         if (shouldSyncPolymarketTokenIds) {
           for (const row of existingOutcomeRows) {
             if (row.outcomeIndex >= metadata.outcomes.length && row.polymarketTokenId != null) {
@@ -1867,25 +1905,32 @@ async function processMarketData(
                 .update(outcomesTable)
                 .set({ polymarket_token_id: null, updated_at: new Date() })
                 .where(eq(outcomesTable.token_id, row.tokenId))
+              marketChanged = true
             }
           }
         }
       } else if (shouldSyncPolymarketTokenIds) {
         for (const row of existingOutcomeRows) {
+          const tokenId = polymarketTokenIds[row.outcomeIndex] ?? null
+          if (row.polymarketTokenId === tokenId) {
+            continue
+          }
           await transaction
             .update(outcomesTable)
             .set({
-              polymarket_token_id: polymarketTokenIds[row.outcomeIndex] ?? null,
+              polymarket_token_id: tokenId,
               updated_at: new Date(),
             })
             .where(eq(outcomesTable.token_id, row.tokenId))
+          marketChanged = true
         }
       }
 
       for (const mirrorEventId of Array.from(
         new Set([eventId, existingMarket?.event_id].filter((value): value is string => Boolean(value))),
       )) {
-        await syncEventPolymarketMirrorStatus(mirrorEventId, transaction)
+        const mirrorStatusChanged = await syncEventPolymarketMirrorStatus(mirrorEventId, transaction)
+        marketChanged ||= mirrorStatusChanged
       }
     })
   } catch (error) {
@@ -1895,7 +1940,7 @@ async function processMarketData(
     )
   }
 
-  await upsertMarketSportsMetadata(market.id, {
+  const sportsChanged = await upsertMarketSportsMetadata(market.id, {
     event_id: eventId,
     sports_market_type: sportsMarketType,
     sports_line: sportsLine,
@@ -1921,14 +1966,12 @@ async function processMarketData(
     sports_source_payload: sportsSourcePayload,
   })
 
-  if (market.resolved) {
-    await syncMissingOnChainResolvedPayouts(market.id)
-  }
+  const payoutsChanged = market.resolved ? await syncMissingOnChainResolvedPayouts(market.id) : false
 
   return {
     eventIdForStatusUpdate,
     eventIdsForHiddenSync: Array.from(eventIdsForHiddenSync),
-    marketChanged: true,
+    marketChanged: marketChanged || sportsChanged || payoutsChanged,
   }
 }
 
@@ -2653,10 +2696,16 @@ async function processOutcomes(
     updatePayload.polymarket_token_id = sql`EXCLUDED.polymarket_token_id`
   }
 
-  await database.insert(outcomesTable).values(outcomeData).onConflictDoUpdate({
-    target: outcomesTable.token_id,
-    set: updatePayload,
-  })
+  const changedRows = await database
+    .insert(outcomesTable)
+    .values(outcomeData)
+    .onConflictDoUpdate({
+      target: outcomesTable.token_id,
+      set: updatePayload,
+      setWhere: changedSyncFields(outcomesTable, updatePayload),
+    })
+    .returning({ id: outcomesTable.token_id })
+  return changedRows.length > 0
 }
 
 export function normalizePolymarketOutcomeTokenIds(value: unknown) {
@@ -3201,17 +3250,20 @@ async function upsertEventSportsMetadata(eventId: string, input: EventSportsMeta
   }
 
   if (!hasSportsData) {
-    return
+    return false
   }
 
   payload.updated_at = new Date()
-  await db
+  const changedRows = await db
     .insert(eventSportsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [eventSportsTable.event_id],
       set: payload,
+      setWhere: changedSyncFields(eventSportsTable, payload),
     })
+    .returning({ id: eventSportsTable.event_id })
+  return changedRows.length > 0
 }
 
 async function upsertMarketSportsMetadata(conditionId: string, input: MarketSportsMetadataInput) {
@@ -3286,17 +3338,20 @@ async function upsertMarketSportsMetadata(conditionId: string, input: MarketSpor
   }
 
   if (!hasSportsData) {
-    return
+    return false
   }
 
   payload.updated_at = new Date()
-  await db
+  const changedRows = await db
     .insert(marketSportsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [marketSportsTable.condition_id],
       set: payload,
+      setWhere: changedSyncFields(marketSportsTable, payload),
     })
+    .returning({ id: marketSportsTable.condition_id })
+  return changedRows.length > 0
 }
 
 function normalizeStringField(value: unknown): string | null {
