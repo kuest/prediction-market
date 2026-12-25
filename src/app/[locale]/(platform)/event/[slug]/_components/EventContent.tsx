@@ -21,6 +21,7 @@ import {
   toResolutionTimelineOutcome,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventResolvedOutcome'
 import { shouldDisplayResolutionTimeline } from '@/app/[locale]/(platform)/event/[slug]/_utils/resolution-timeline-builder'
+import { compactEventPagePayload } from '@/lib/event-page-payload'
 import { cn } from '@/lib/utils'
 
 interface EventContentProps {
@@ -60,13 +61,14 @@ function resolveTimelineOutcome(event: Event, market: Event['markets'][number] |
 }
 
 export default function EventContent({
-  event,
+  event: rawEvent,
   faqItems,
   marketContextEnabled,
   marketSlug,
   seriesEvents = [],
   liveChartConfig = null,
 }: EventContentProps) {
+  const event = compactEventPagePayload(rawEvent)
   const singleMarket = event.markets[0]
   const initialMarket = resolveInitialMarket(event, marketSlug)
   const initialOutcome = initialMarket?.outcomes[0] ?? null
