@@ -26,9 +26,7 @@ const visibleMetadata = {
   resolution_type: 'uma_moov2',
   resolution_adapter_address: 'adapter',
   neg_risk_request_id: 'request',
-  market_clarifications: [
-    { id: 1, state: 'success', showInFrontend: true, content: 'Use the original price' },
-  ],
+  market_clarifications: [{ id: 1, state: 'success', showInFrontend: true, content: 'Use the original price' }],
 }
 const metadata = {
   ...visibleMetadata,
@@ -54,7 +52,13 @@ function makeEvent(rawMetadata: unknown) {
         metadata: rawMetadata,
         sports_market_type: 'moneyline',
         sports: { sports_market_type: 'moneyline', sports_source_payload: 'provider details '.repeat(40) },
-        condition: { id: 'condition', resolved: true, oracle: 'oracle', payout_numerators: [1, 0], outcomes: [outcome] },
+        condition: {
+          id: 'condition',
+          resolved: true,
+          oracle: 'oracle',
+          payout_numerators: [1, 0],
+          outcomes: [outcome],
+        },
         outcomes: [outcome],
       },
     ],
@@ -66,7 +70,7 @@ function size(event: Event) {
 }
 
 describe('event page client payload', () => {
-  it.each([metadata, JSON.stringify(metadata)])('retains public data and omits redundant raw records', (rawMetadata) => {
+  it.each([metadata, JSON.stringify(metadata)])('retains public data and removes duplicates', (rawMetadata) => {
     const original = makeEvent(rawMetadata)
     const snapshot = JSON.stringify(original)
     const compact = compactEventPagePayload(original)
@@ -89,7 +93,7 @@ describe('event page client payload', () => {
     expect(size(compact)).toBeLessThan(size(original))
   })
 
-  it.each([[null], [undefined], ['invalid JSON'], ['null'], [[]]])('preserves missing and unexpected metadata', (rawMetadata) => {
+  it.each([[null], [undefined], ['invalid JSON'], ['null'], [[]]])('preserves unknown metadata', (rawMetadata) => {
     expect(compactEventPagePayload(makeEvent(rawMetadata)).markets[0]?.metadata).toBe(rawMetadata)
   })
 })
