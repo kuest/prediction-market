@@ -48,7 +48,7 @@
     "@reown/appkit-siwe": "2.0.0",
     "@sentry/bun": "11.28.0",
     "@sentry/nextjs": "11.28.0",
-    "@sumsub/websdk": "2.10.1",
+    "@sumsub/websdk": "3.0.0",
     "@supabase/supabase-js": "2.120.1",
     "@tanstack/react-query": "5.108.9",
     "@tanstack/react-table": "9.3.1",
