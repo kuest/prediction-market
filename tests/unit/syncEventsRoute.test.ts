@@ -437,6 +437,7 @@ describe('sync events route', () => {
     'partial-failure',
     'moved-failure',
     'hidden-failure',
+    'series-failure',
     'previous-good',
     'previous-page',
     'malformed',
@@ -447,13 +448,18 @@ describe('sync events route', () => {
     const metadataHash = 'A'.repeat(43)
     const moved = change === 'moved-failure' || change === 'hidden-failure'
     const priorGood = change === 'previous-good' || change === 'previous-page'
-    const failed = moved || priorGood || change === 'partial-failure'
+    const seriesFailure = change === 'series-failure'
+    const failed = moved || priorGood || change === 'partial-failure' || seriesFailure
     const metadata = {
       ...(change === 'hidden-failure' ? { archived: true } : {}),
       name: 'Bitcoin up or down',
       slug: 'btc-15m',
       outcomes: [{ outcome: 'Up' }, { outcome: 'Down' }],
-      event: { title: change === 'malformed' ? '' : 'Bitcoin up or down', slug: 'btc-15m' },
+      event: {
+        title: change === 'malformed' ? '' : 'Bitcoin up or down',
+        slug: 'btc-15m',
+        ...(seriesFailure ? { series_slug: 'new-series', league: 'NBA' } : {}),
+      },
     }
     const oldTimestamp = new Date(Number(createdAt) * 1000)
     const storedTimestamp = change === 'metadata-retry' ? new Date(Number(updatedAt) * 1000) : oldTimestamp
@@ -550,6 +556,7 @@ describe('sync events route', () => {
           {
             id: eventId,
             title: metadata.event.title,
+            series_slug: seriesFailure ? 'old-series' : null,
             created_at: oldTimestamp,
             enable_neg_risk: false,
             neg_risk_augmented: false,
@@ -583,7 +590,7 @@ describe('sync events route', () => {
                 .filter(({ id }) => id !== 'old-event-id')
                 .map(({ id }) => ({ event_id: id, is_active: false, is_resolved: true }))
             } else if ('series_slug' in fields && 'slug' in fields) {
-              rows = selected.map(({ slug }) => ({ slug, series_slug: null }))
+              rows = selected.map(({ slug }) => ({ slug, series_slug: seriesFailure ? 'new-series' : null }))
             }
             return Object.assign(Promise.resolve(rows), {
               limit: async () => rows,
@@ -609,6 +616,9 @@ describe('sync events route', () => {
         onConflictDoUpdate: ({ setWhere }: { setWhere: SQL }) => {
           const tableName = getTableName(table)
           upserts.push({ table: tableName, setWhere })
+          if (seriesFailure && tableName === 'event_sports') {
+            throw new Error('Failed to synchronize event sports metadata')
+          }
           return { returning: async () => (tableName === changedTables[change] ? [{ id: 'condition' }] : []) }
         },
       }),
@@ -627,7 +637,11 @@ describe('sync events route', () => {
     const body = await response.json()
     if (failed) {
       expect(body.error).toContain(
-        change === 'hidden-failure' ? 'Failed to atomically synchronize market' : 'Failed to read payout',
+        seriesFailure
+          ? 'Failed to synchronize event sports metadata'
+          : change === 'hidden-failure'
+            ? 'Failed to atomically synchronize market'
+            : 'Failed to read payout',
       )
     } else {
       expect(body).toMatchObject(change === 'malformed' ? { processed: 0, errors: 1 } : { processed: 1, errors: 0 })
@@ -638,8 +652,7 @@ describe('sync events route', () => {
         : [
             ...(priorGood ? ['markets', 'outcomes'] : []),
             ...(change === 'metadata-retry' ? [] : ['conditions']),
-            'markets',
-            'outcomes',
+            ...(seriesFailure ? ['event_sports'] : ['markets', 'outcomes']),
           ],
     )
     for (const { setWhere } of upserts) {
@@ -663,7 +676,7 @@ describe('sync events route', () => {
         expect.objectContaining({ cursor_updated_at: BigInt(updatedAt), cursor_id: 'condition' }),
       )
     }
-    if (change !== 'hidden-failure' && change !== 'malformed') {
+    if (change !== 'hidden-failure' && change !== 'malformed' && !seriesFailure) {
       expect(mocks.syncPayouts).toHaveBeenCalledWith('condition')
     }
     if (change === 'timestamp' || change === 'malformed') {
@@ -674,6 +687,11 @@ describe('sync events route', () => {
     if (moved) {
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('old-event'), { expire: 0 })
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.eventsList, { expire: 0 })
+    }
+    if (seriesFailure) {
+      expect(updates).toContainEqual(expect.objectContaining({ series_slug: 'new-series' }))
+      expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.seriesEvents('old-series'), { expire: 0 })
+      expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.seriesEvents('new-series'), { expire: 0 })
     }
     if (priorGood) {
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('good-event'), { expire: 0 })

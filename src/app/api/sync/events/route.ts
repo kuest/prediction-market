@@ -217,7 +217,6 @@ interface ProcessEventResult {
   eventId: string
   eventChanged: boolean
   translationSourceChanged: boolean
-  seriesSlugsForCacheInvalidation: string[]
   listAffectingChange: boolean
   sportsSourceCandidate: SportsSourceCandidate | null
 }
@@ -948,6 +947,7 @@ async function processMarket(
   }
 
   const affectedEventIds = new Set(existingMarket ? [existingMarket.event_id] : [])
+  const affectedSeriesSlugs = new Set<string>()
   let eventResult: ProcessEventResult | undefined
   try {
     const conditionChanged = await processCondition(market, timestamps)
@@ -960,6 +960,7 @@ async function processMarket(
       timestamps.createdAtIso,
       options.autoDeployNewEvents,
       runtimeState,
+      affectedSeriesSlugs,
     )
     affectedEventIds.add(eventResult.eventId)
     const marketResult = await processMarketData(
@@ -976,7 +977,7 @@ async function processMarket(
     return {
       eventIdsForStatusUpdate: Array.from(affectedEventIds),
       eventIdsForCacheInvalidation: changed ? Array.from(affectedEventIds) : [],
-      seriesSlugsForCacheInvalidation: changed ? eventResult.seriesSlugsForCacheInvalidation : [],
+      seriesSlugsForCacheInvalidation: changed ? Array.from(affectedSeriesSlugs) : [],
       changed,
       translationSourceChanged: eventResult.translationSourceChanged,
       listAffectingChange: eventResult.listAffectingChange || marketResult.listAffectingChange,
@@ -998,7 +999,7 @@ async function processMarket(
       market.id,
       error,
       Array.from(affectedEventIds),
-      eventResult?.seriesSlugsForCacheInvalidation ?? [],
+      Array.from(affectedSeriesSlugs),
       true,
     )
   }
@@ -1193,6 +1194,7 @@ async function processEvent(
   createdAtIso: string,
   autoDeployNewEvents: boolean,
   runtimeState: SyncRuntimeState,
+  affectedSeriesSlugs: Set<string>,
 ): Promise<ProcessEventResult> {
   if (!eventData || !eventData.slug || !eventData.title) {
     throw new Error(`Invalid event data: ${JSON.stringify(eventData)}`)
@@ -1306,6 +1308,12 @@ async function processEvent(
     .where(eq(eventsTable.slug, eventSlug))
     .limit(1)
   const existingEvent = existingEventRows[0]
+  const seriesSlugChanged = (existingEvent?.series_slug ?? null) !== eventSeriesSlug
+  if (seriesSlugChanged) {
+    for (const slug of getSeriesSlugsForCacheInvalidation(existingEvent?.series_slug, eventSeriesSlug)) {
+      affectedSeriesSlugs.add(slug)
+    }
+  }
   const existingEventSportsRows = existingEvent
     ? await db
         .select({
@@ -1420,8 +1428,6 @@ async function processEvent(
         listAffectingChange = true
       }
     }
-    const previousSeriesSlug = existingEvent.series_slug
-    const seriesSlugChanged = (existingEvent.series_slug ?? null) !== (eventSeriesSlug ?? null)
 
     if (existingEvent.enable_neg_risk !== enableNegRiskFlag) {
       updatePayload.enable_neg_risk = enableNegRiskFlag
@@ -1565,9 +1571,6 @@ async function processEvent(
       eventId: existingEvent.id,
       eventChanged,
       translationSourceChanged,
-      seriesSlugsForCacheInvalidation: seriesSlugChanged
-        ? getSeriesSlugsForCacheInvalidation(previousSeriesSlug, eventSeriesSlug)
-        : [],
       listAffectingChange,
       sportsSourceCandidate,
     }
@@ -1664,7 +1667,6 @@ async function processEvent(
     eventId: newEvent.id,
     eventChanged: true,
     translationSourceChanged: true,
-    seriesSlugsForCacheInvalidation: getSeriesSlugsForCacheInvalidation(null, eventSeriesSlug),
     listAffectingChange: true,
     sportsSourceCandidate,
   }
