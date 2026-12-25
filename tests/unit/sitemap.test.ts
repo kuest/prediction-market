@@ -120,6 +120,98 @@ describe('generated sitemap index', () => {
     unstubAllEnvs()
   })
 
+  it('keeps settled Up/Down history without redundant aliases or unreliable lastmod dates', async () => {
+    stubEnv('POSTGRES_URL', 'postgres://example.invalid/metadata')
+    stubEnv('SITE_URL', 'https://markets.example')
+    mocks.getPages.mockReturnValue([])
+    const updatedAt = new Date('2026-12-25T12:00:00Z')
+    const resolvedAt = new Date('2026-11-30T23:00:00Z')
+    const series = 'btc-up-or-down-15m'
+    const resolvedSlug = 'btc-updown-15m-1764540000'
+    const activeSlug = 'btc-updown-15m-1766700000'
+    const eventRows = [
+      { slug: resolvedSlug, status: 'resolved', series_slug: series, updated_at: updatedAt, resolved_at: resolvedAt },
+      { slug: activeSlug, status: 'active', series_slug: series, updated_at: updatedAt, has_unresolved_markets: true },
+      { slug: 'other', status: 'resolved', updated_at: resolvedAt, resolved_at: resolvedAt },
+    ]
+    const predictionRows = [
+      {
+        event_slug: resolvedSlug,
+        market_slug: resolvedSlug,
+        status: 'resolved',
+        series_slug: series,
+        total_markets_count: 1,
+        updated_at: updatedAt,
+      },
+      {
+        event_slug: activeSlug,
+        market_slug: activeSlug,
+        status: 'active',
+        series_slug: series,
+        total_markets_count: 1,
+        updated_at: updatedAt,
+      },
+      {
+        event_slug: 'multi',
+        market_slug: 'multi',
+        status: 'resolved',
+        series_slug: series,
+        total_markets_count: 2,
+        updated_at: updatedAt,
+      },
+      { event_slug: 'other', market_slug: 'outcome', status: 'resolved', updated_at: updatedAt },
+      { event_slug: 'other', market_slug: 'outcome', status: 'resolved', updated_at: resolvedAt },
+    ]
+    mocks.select.mockImplementation((columns?: Record<string, unknown>) => {
+      const query = {
+        from: () => query,
+        leftJoin: () => query,
+        innerJoin: () => query,
+        where: () => query,
+        orderBy: async () => (columns?.event_slug ? predictionRows : eventRows),
+      }
+      return query
+    })
+
+    const predictions = await (await getSitemapFileById('predictions-001')).text()
+    expect(extractSitemapUrls(predictions)).not.toContain(
+      `https://markets.example/event/${resolvedSlug}/${resolvedSlug}`,
+    )
+    expect(predictions).not.toContain(`/pt/event/${resolvedSlug}/${resolvedSlug}`)
+    expect(extractSitemapUrls(predictions)).toContain(`https://markets.example/event/${activeSlug}/${activeSlug}`)
+    expect(extractSitemapUrls(predictions)).toContain('https://markets.example/event/multi/multi')
+    const otherMarket = predictions
+      .split('<url>')
+      .find((node) => node.startsWith('\n<loc>https://markets.example/event/other/outcome</loc>'))
+    expect(otherMarket).toContain('<lastmod>2026-12-25</lastmod>')
+
+    const closed = await (await getSitemapFileById('events-closed-2026-11')).text()
+    expect(extractSitemapUrls(closed)).toContain(`https://markets.example/event/${resolvedSlug}`)
+    const closedEvent = closed
+      .split('<url>')
+      .find((node) => node.startsWith(`\n<loc>https://markets.example/event/${resolvedSlug}</loc>`))
+    expect(closedEvent).toBeDefined()
+    expect(closedEvent).not.toContain('<lastmod>')
+    expect(closedEvent).toContain(`hreflang="pt" href="https://markets.example/pt/event/${resolvedSlug}"`)
+    expect(closedEvent).toContain(`hreflang="x-default" href="https://markets.example/event/${resolvedSlug}"`)
+    expect(extractSitemapUrls(closed)).toContain(`https://markets.example/pt/event/${resolvedSlug}`)
+    const otherEvent = closed
+      .split('<url>')
+      .find((node) => node.startsWith('\n<loc>https://markets.example/event/other</loc>'))
+    expect(otherEvent).toContain('<lastmod>2026-11-30</lastmod>')
+
+    const active = await (await getSitemapFileById('events-active-001')).text()
+    expect(extractSitemapUrls(active)).toContain(`https://markets.example/event/${activeSlug}`)
+    expect(active).toContain('<lastmod>2026-12-25</lastmod>')
+
+    const index = await (await getSitemapIndex()).text()
+    const closedIndex = index
+      .split('<sitemap>')
+      .find((node) => node.includes('<loc>https://markets.example/sitemaps/events-closed-2026-11.xml</loc>'))
+    expect(closedIndex).toBeDefined()
+    expect(closedIndex).not.toContain('<lastmod>')
+  })
+
   it('links to every generated chunk and preserves the first historical URL', async () => {
     useFakeTimers()
     jest.setSystemTime(new Date('2026-12-02T12:15:00.000Z'))

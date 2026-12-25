@@ -69,6 +69,22 @@ export function resolveEventBasePath(event: EventRouteInput) {
   return null
 }
 
+export function isSettledUpDownSeries(event: { status?: string; series_slug?: string | null }) {
+  return event.status === 'resolved' && /(?:^|-)up-(?:or-)?down(?:-|$)/i.test(event.series_slug ?? '')
+}
+
+export function isRedundantSettledUpDownMarket(
+  event: EventRouteInput & { status?: string; series_slug?: string | null; total_markets_count?: number | null },
+  marketSlug?: string | null,
+) {
+  return (
+    isSettledUpDownSeries(event) &&
+    event.total_markets_count === 1 &&
+    marketSlug === event.slug &&
+    !resolveEventBasePath(event)
+  )
+}
+
 export function resolveEventPagePath(event: EventRouteInput) {
   return resolveEventBasePath(event) ?? `/event/${event.slug}`
 }

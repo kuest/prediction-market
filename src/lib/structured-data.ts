@@ -4,6 +4,7 @@ import type { ThemeSiteIdentity } from '@/lib/theme-site-identity'
 import type { Event } from '@/types'
 
 import { buildEventOgImageUrl } from '@/lib/event-open-graph'
+import { isRedundantSettledUpDownMarket, resolveEventPagePath } from '@/lib/events-routing'
 import { withLocalePrefix } from '@/lib/locale-path'
 import { isDynamicHomeCategorySlug } from '@/lib/platform-routing'
 import resolveSiteUrl from '@/lib/site-url'
@@ -225,6 +226,10 @@ export function buildEventStructuredData({
   faqItems,
 }: BuildEventStructuredDataOptions) {
   const siteUrl = resolveSiteUrl(process.env)
+  if (isRedundantSettledUpDownMarket(event, marketSlug)) {
+    pagePath = resolveEventPagePath(event)
+    marketSlug = null
+  }
   const pageUrl = buildAbsolutePageUrl(pagePath, locale, siteUrl)
   const eventOgImageUrl = buildEventOgImageUrl({
     eventSlug: event.slug,

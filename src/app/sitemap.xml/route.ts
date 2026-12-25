@@ -5,7 +5,7 @@ import { escapeSitemapXml, sitemapXmlResponse } from '@/lib/sitemap-xml'
 
 interface SitemapIndexEntry {
   id: string
-  lastmod: string
+  lastmod?: string
 }
 
 export async function GET() {
@@ -23,7 +23,7 @@ function buildSitemapIndexXml(siteUrl: string, entries: SitemapIndexEntry[]): st
       return [
         '  <sitemap>',
         `    <loc>${escapeSitemapXml(loc)}</loc>`,
-        `    <lastmod>${escapeSitemapXml(entry.lastmod)}</lastmod>`,
+        ...(entry.lastmod ? [`    <lastmod>${escapeSitemapXml(entry.lastmod)}</lastmod>`] : []),
         '  </sitemap>',
       ].join('\n')
     })

@@ -129,6 +129,9 @@ describe('event open graph helpers', () => {
       marketSlug: null,
       route: {
         slug: 'us-recession-by-end-of-2026',
+        series_slug: null,
+        status: 'active',
+        total_markets_count: 1,
         sports_sport_slug: null,
         sports_league_slug: null,
         sports_event_slug: null,
@@ -140,6 +143,37 @@ describe('event open graph helpers', () => {
     expect(pageUrl).toBe('https://demo.kuest.com/pt/event/us-recession-by-end-of-2026')
   })
 
+  it('consolidates the identical sole-market alias only for settled Up/Down series', () => {
+    process.env.SITE_URL = 'https://demo.kuest.com'
+    const slug = 'btc-updown-15m-1764540000'
+    const route = {
+      slug,
+      status: 'resolved',
+      series_slug: 'btc-up-or-down-15m',
+      total_markets_count: 1,
+      sports_sport_slug: null,
+      sports_league_slug: null,
+      sports_event_slug: null,
+      sports_section: null,
+      tags: [{ slug: 'crypto' }],
+    }
+    const options = { eventSlug: slug, marketSlug: slug, locale: 'pt' as const, route }
+    expect(buildEventPageUrl(options)).toBe(`https://demo.kuest.com/pt/event/${slug}`)
+    expect(buildEventPageUrl({ ...options, locale: 'en' })).toBe(`https://demo.kuest.com/event/${slug}`)
+    expect(buildEventPageUrl({ ...options, marketSlug: null, route: null })).toBe(
+      `https://demo.kuest.com/pt/event/${slug}`,
+    )
+    expect(buildEventPageUrl({ ...options, marketSlug: null })).toBe(`https://demo.kuest.com/pt/event/${slug}`)
+    const marketUrl = `https://demo.kuest.com/pt/event/${slug}/${slug}`
+    expect(buildEventPageUrl({ ...options, route: null })).toBe(marketUrl)
+    expect(buildEventPageUrl({ ...options, route: { ...route, status: 'active' } })).toBe(marketUrl)
+    expect(buildEventPageUrl({ ...options, route: { ...route, total_markets_count: 2 } })).toBe(marketUrl)
+    expect(buildEventPageUrl({ ...options, route: { ...route, series_slug: null } })).toBe(marketUrl)
+    expect(buildEventPageUrl({ ...options, marketSlug: 'different' })).toBe(
+      `https://demo.kuest.com/pt/event/${slug}/different`,
+    )
+  })
+
   it('builds canonical esports league urls when the route includes a league slug', () => {
     process.env.SITE_URL = 'https://demo.kuest.com'
 
@@ -149,6 +183,9 @@ describe('event open graph helpers', () => {
       marketSlug: 'game-1-winner',
       route: {
         slug: 'dota2-vg-yb1-2026-04-03',
+        series_slug: null,
+        status: 'active',
+        total_markets_count: 2,
         sports_sport_slug: 'dota-2',
         sports_league_slug: 'blast-slam',
         sports_event_slug: 'dota2-vg-yb1-2026-04-03',
