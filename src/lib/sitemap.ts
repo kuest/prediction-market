@@ -14,7 +14,12 @@ import { TagRepository } from '@/lib/db/queries/tag'
 import { event_sports, event_tags, events, markets, tags } from '@/lib/db/schema/events/tables'
 import { db } from '@/lib/drizzle'
 import { buildPublicEventListVisibilityCondition } from '@/lib/event-visibility'
-import { resolveEventMarketPath, resolveEventPagePath } from '@/lib/events-routing'
+import {
+  isRedundantSettledUpDownMarket,
+  isSettledUpDownSeries,
+  resolveEventMarketPath,
+  resolveEventPagePath,
+} from '@/lib/events-routing'
 import { isDynamicHomeCategorySlug } from '@/lib/platform-routing'
 import resolveSiteUrl from '@/lib/site-url'
 import { getNextSitemapRefreshAt, getSitemapCacheLife } from '@/lib/sitemap-cache'
@@ -46,7 +51,7 @@ interface EventSitemapChunks {
 
 interface SitemapIndexEntry {
   id: string
-  lastmod: string
+  lastmod?: string
 }
 
 interface ClosedSitemapId {
@@ -57,6 +62,7 @@ interface ClosedSitemapId {
 interface EventSitemapRow {
   slug: string
   status: string
+  series_slug: string | null
   resolved_at: Date | null
   end_date: Date | null
   updated_at: Date
@@ -72,6 +78,9 @@ interface EventSitemapRow {
 interface PredictionSitemapRow {
   event_slug: string
   market_slug: string
+  status: string
+  series_slug: string | null
+  total_markets_count: number | null
   updated_at: Date
   has_esports_tag: boolean
   sports_sport_slug: string | null
@@ -331,6 +340,9 @@ async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promis
       .select({
         event_slug: events.slug,
         market_slug: markets.slug,
+        status: events.status,
+        series_slug: events.series_slug,
+        total_markets_count: events.total_markets_count,
         updated_at: markets.updated_at,
         has_esports_tag: hasEsportsTag,
         sports_sport_slug: event_sports.sports_sport_slug,
@@ -365,21 +377,26 @@ async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promis
         sportsTags: toOptionalStringArray(row.sports_tags),
       })
 
-      const marketPath = resolveEventMarketPath(
-        {
-          slug: row.event_slug,
-          tags: row.has_esports_tag ? [{ slug: 'esports' }] : undefined,
-          sports_sport_slug: canonicalSportsSportSlug,
-          sports_league_slug: row.sports_league_slug,
-          sports_event_slug: row.sports_event_slug,
-        },
-        row.market_slug,
-      )
-
-      marketPathMap.set(marketPath, {
-        path: marketPath,
-        lastModified: formatDateForSitemap(row.updated_at),
-      })
+      const eventRoute = {
+        slug: row.event_slug,
+        status: row.status,
+        series_slug: row.series_slug,
+        total_markets_count: row.total_markets_count,
+        tags: row.has_esports_tag ? [{ slug: 'esports' }] : undefined,
+        sports_sport_slug: canonicalSportsSportSlug,
+        sports_league_slug: row.sports_league_slug,
+        sports_event_slug: row.sports_event_slug,
+      }
+      if (isRedundantSettledUpDownMarket(eventRoute, row.market_slug)) {
+        continue
+      }
+      const marketPath = resolveEventMarketPath(eventRoute, row.market_slug)
+      if (!marketPathMap.has(marketPath)) {
+        marketPathMap.set(marketPath, {
+          path: marketPath,
+          lastModified: isSettledUpDownSeries(row) ? undefined : formatDateForSitemap(row.updated_at),
+        })
+      }
     }
 
     return partitionSitemapEntries(Array.from(marketPathMap.values()).sort(sortEntriesByLastModifiedDesc), options)
@@ -419,6 +436,7 @@ async function getEventSitemapChunks(options: SitemapRenderOptions): Promise<Eve
       .select({
         slug: events.slug,
         status: events.status,
+        series_slug: events.series_slug,
         resolved_at: events.resolved_at,
         end_date: events.end_date,
         updated_at: events.updated_at,
@@ -483,7 +501,7 @@ function groupEventRowsBySitemap(
       sports_league_slug: row.sports_league_slug,
       sports_event_slug: row.sports_event_slug,
     })
-    const eventLastModified = formatDateForSitemap(row.updated_at)
+    const eventLastModified = isSettledUpDownSeries(row) ? undefined : formatDateForSitemap(row.updated_at)
     const eventEntry: SitemapRouteEntry = {
       path: eventPath,
       lastModified: eventLastModified,
@@ -494,14 +512,18 @@ function groupEventRowsBySitemap(
       (row.status === 'active' && row.has_unresolved_markets === false)
 
     if (!isClosed) {
-      activeMap.set(eventPath, eventEntry)
+      if (!activeMap.has(eventPath)) {
+        activeMap.set(eventPath, eventEntry)
+      }
       continue
     }
 
     const closedReferenceDate = row.resolved_at ?? row.end_date ?? row.updated_at
     const monthKey = formatYearMonth(closedReferenceDate)
     const monthEntries = closedByMonthMap.get(monthKey) ?? new Map<string, SitemapRouteEntry>()
-    monthEntries.set(eventPath, eventEntry)
+    if (!monthEntries.has(eventPath)) {
+      monthEntries.set(eventPath, eventEntry)
+    }
     closedByMonthMap.set(monthKey, monthEntries)
   }
 
@@ -608,17 +630,18 @@ function extractClosedSitemapId(id: string): ClosedSitemapId | null {
   }
 }
 
-function getLatestLastModified(entries: SitemapRouteEntry[], fallbackDate: string): string {
+function getLatestLastModified(entries: SitemapRouteEntry[], fallbackDate: string): string | undefined {
   if (entries.length === 0) {
     return fallbackDate
   }
 
-  return entries.map((entry) => entry.lastModified).sort((a, b) => (a > b ? -1 : 1))[0] ?? fallbackDate
+  const dates = entries.flatMap((entry) => (entry.lastModified ? [entry.lastModified] : []))
+  return dates.length === entries.length ? dates.sort().at(-1) : undefined
 }
 
 function sortEntriesByLastModifiedDesc(a: SitemapRouteEntry, b: SitemapRouteEntry): number {
   if (a.lastModified === b.lastModified) {
     return a.path.localeCompare(b.path)
   }
-  return a.lastModified > b.lastModified ? -1 : 1
+  return (a.lastModified ?? '') > (b.lastModified ?? '') ? -1 : 1
 }

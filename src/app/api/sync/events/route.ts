@@ -1,4 +1,6 @@
-import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import type { Table } from 'drizzle-orm'
+
+import { and, eq, getColumns, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { revalidateTag } from 'next/cache'
 
 import type { SportsSourceCandidate } from '@/lib/sports-source'
@@ -202,7 +204,7 @@ interface NormalizedEventTag {
 }
 
 interface ProcessMarketResult {
-  eventIdForStatusUpdate: string | null
+  eventIdsForStatusUpdate: string[]
   eventIdsForCacheInvalidation: string[]
   seriesSlugsForCacheInvalidation: string[]
   changed: boolean
@@ -215,18 +217,28 @@ interface ProcessEventResult {
   eventId: string
   eventChanged: boolean
   translationSourceChanged: boolean
-  seriesSlugsForCacheInvalidation: string[]
   listAffectingChange: boolean
   sportsSourceCandidate: SportsSourceCandidate | null
 }
 
 interface ProcessMarketDataResult {
-  eventIdForStatusUpdate: string
-  eventIdsForHiddenSync: string[]
   marketChanged: boolean
+  listAffectingChange: boolean
 }
 
 type MarketMappingDatabase = Pick<typeof db, 'insert' | 'select' | 'update'>
+
+class PartialMarketSyncError extends RetryableMarketSyncError {
+  constructor(
+    marketId: string,
+    cause: unknown,
+    readonly eventIds: string[],
+    readonly seriesSlugs: string[],
+    readonly includeList: boolean,
+  ) {
+    super(`Failed to synchronize market ${marketId}: ${cause instanceof Error ? cause.message : String(cause)}`, cause)
+  }
+}
 
 export function resolveAdditionalContextUpdatedAtIso(params: {
   hasAdditionalContextField: boolean
@@ -542,6 +554,47 @@ async function syncMarkets(
     eventTagSlugsByEventId: new Map(),
   }
 
+  async function flushCacheInvalidations() {
+    if (
+      eventIdsNeedingCacheInvalidation.size ||
+      seriesSlugsNeedingCacheInvalidation.size ||
+      shouldInvalidateListCache
+    ) {
+      const summary = await invalidateEventCaches(Array.from(eventIdsNeedingCacheInvalidation), {
+        includeList: shouldInvalidateListCache,
+        seriesSlugs: Array.from(seriesSlugsNeedingCacheInvalidation),
+      })
+      console.log('🧹 Event cache invalidation summary:', summary)
+      eventIdsNeedingCacheInvalidation.clear()
+      seriesSlugsNeedingCacheInvalidation.clear()
+      shouldInvalidateListCache = false
+    }
+  }
+
+  async function finalizePendingEvents() {
+    if (eventIdsNeedingStatusUpdate.size) {
+      const eventIds = Array.from(eventIdsNeedingStatusUpdate)
+      try {
+        const changedEventIds = await updateEventStatusesFromMarketsBatch(eventIds)
+        for (const eventId of changedEventIds) {
+          eventIdsNeedingCacheInvalidation.add(eventId)
+        }
+        shouldInvalidateListCache ||= changedEventIds.length > 0
+        eventIdsNeedingStatusUpdate.clear()
+      } catch (error) {
+        for (const eventId of eventIds) {
+          eventIdsNeedingCacheInvalidation.add(eventId)
+        }
+        shouldInvalidateListCache = true
+        await flushCacheInvalidations().catch((invalidationError) =>
+          console.error('Failed to invalidate partially synchronized events:', invalidationError),
+        )
+        throw error
+      }
+    }
+    await flushCacheInvalidations()
+  }
+
   while (Date.now() - requestStartedAt < SYNC_TIME_LIMIT_MS) {
     const page = await fetchPnLConditionsPage(trackedCreators, cursor, initialCreationTimestamp)
 
@@ -603,8 +656,8 @@ async function syncMarkets(
           continue
         }
         translationSourceChanged ||= processResult.translationSourceChanged
-        if (processResult.eventIdForStatusUpdate && processResult.changed) {
-          eventIdsNeedingStatusUpdate.add(processResult.eventIdForStatusUpdate)
+        for (const eventId of processResult.eventIdsForStatusUpdate) {
+          eventIdsNeedingStatusUpdate.add(eventId)
         }
         if (processResult.changed) {
           for (const eventId of processResult.eventIdsForCacheInvalidation) {
@@ -623,6 +676,19 @@ async function syncMarkets(
       } catch (error: any) {
         console.error(`❌ Error processing market ${condition.id}:`, error)
         if (error instanceof RetryableMarketSyncError) {
+          if (error instanceof PartialMarketSyncError) {
+            for (const eventId of error.eventIds) {
+              eventIdsNeedingStatusUpdate.add(eventId)
+              eventIdsNeedingCacheInvalidation.add(eventId)
+            }
+            for (const seriesSlug of error.seriesSlugs) {
+              seriesSlugsNeedingCacheInvalidation.add(seriesSlug)
+            }
+            shouldInvalidateListCache ||= error.includeList
+          }
+          await finalizePendingEvents().catch((finalizationError) =>
+            console.error('Failed to finalize partially synchronized events:', finalizationError),
+          )
           throw error
         }
         errors.push({
@@ -633,6 +699,8 @@ async function syncMarkets(
         lastPersistableCursor = conditionCursor
       }
     }
+
+    await finalizePendingEvents()
 
     if (lastPersistableCursor) {
       await updatePnLCursor(lastPersistableCursor, initialCreationTimestamp)
@@ -652,18 +720,6 @@ async function syncMarkets(
       cursor = pageEndCursor
     }
 
-    if (eventIdsNeedingStatusUpdate.size > 0) {
-      const eventIdsToRefresh = Array.from(eventIdsNeedingStatusUpdate)
-      const changedEventIds = await updateEventStatusesFromMarketsBatch(eventIdsToRefresh)
-      for (const changedEventId of changedEventIds) {
-        eventIdsNeedingCacheInvalidation.add(changedEventId)
-      }
-      if (changedEventIds.length > 0) {
-        shouldInvalidateListCache = true
-      }
-      eventIdsNeedingStatusUpdate.clear()
-    }
-
     if (timeLimitReached) {
       break
     }
@@ -675,18 +731,6 @@ async function syncMarkets(
     }
   }
 
-  if (eventIdsNeedingStatusUpdate.size > 0) {
-    const eventIdsToRefresh = Array.from(eventIdsNeedingStatusUpdate)
-    const changedEventIds = await updateEventStatusesFromMarketsBatch(eventIdsToRefresh)
-    for (const changedEventId of changedEventIds) {
-      eventIdsNeedingCacheInvalidation.add(changedEventId)
-    }
-    if (changedEventIds.length > 0) {
-      shouldInvalidateListCache = true
-    }
-    eventIdsNeedingStatusUpdate.clear()
-  }
-
   const missingImageRepair = await repairMissingImageAssets(requestStartedAt + SYNC_HARD_DEADLINE_MS)
   for (const eventId of missingImageRepair.eventIds) {
     eventIdsNeedingCacheInvalidation.add(eventId)
@@ -695,17 +739,7 @@ async function syncMarkets(
     shouldInvalidateListCache = true
   }
 
-  if (
-    eventIdsNeedingCacheInvalidation.size > 0 ||
-    seriesSlugsNeedingCacheInvalidation.size > 0 ||
-    shouldInvalidateListCache
-  ) {
-    const invalidationSummary = await invalidateEventCaches(Array.from(eventIdsNeedingCacheInvalidation), {
-      includeList: shouldInvalidateListCache,
-      seriesSlugs: Array.from(seriesSlugsNeedingCacheInvalidation),
-    })
-    console.log('🧹 Event cache invalidation summary:', invalidationSummary)
-  }
+  await finalizePendingEvents()
 
   if (initialCreationTimestamp != null && initialScanExhausted && cursor) {
     await updatePnLCursor(cursor, null)
@@ -889,9 +923,20 @@ async function processMarket(
     throw new Error(`Market ${market.id} missing required metadataHash field`)
   }
   const metadata = await fetchMarketAssetMetadata(market.metadataHash)
-  if (isMarketMetadataExpired(metadata) && !(await hasStoredMarket(market.id))) {
+  if (!market.oracle || !market.questionId || !market.creator) {
+    throw new Error(`Market ${market.id} missing required condition fields`)
+  }
+  const eventSlug = String(metadata.event.slug ?? '').trim()
+  if (!metadata.event.slug || !metadata.event.title || !eventSlug || !String(metadata.event.title).trim()) {
+    throw new Error(`Invalid event data: ${JSON.stringify(metadata.event)}`)
+  }
+
+  const existingMarket = await loadExistingMarket(market.id).catch((error) => {
+    throw new RetryableMarketSyncError(`Failed to load market ${market.id}.`, error)
+  })
+  if (isMarketMetadataExpired(metadata) && !existingMarket) {
     return {
-      eventIdForStatusUpdate: null,
+      eventIdsForStatusUpdate: [],
       eventIdsForCacheInvalidation: [],
       seriesSlugsForCacheInvalidation: [],
       changed: false,
@@ -901,50 +946,62 @@ async function processMarket(
     }
   }
 
-  const conditionChanged = await processCondition(market, timestamps)
-  const eventResult = await processEvent(
-    metadata.event,
-    metadata.sports?.event,
-    metadata.sports?.market,
-    metadata,
-    market.creator!,
-    timestamps.createdAtIso,
-    options.autoDeployNewEvents,
-    runtimeState,
-  )
-  const marketResult = await processMarketData(
-    market,
-    metadata,
-    eventResult.eventId,
-    timestamps,
-    eventResult.sportsSourceCandidate,
-  )
-  const hiddenSyncResults = await Promise.all(
-    marketResult.eventIdsForHiddenSync.map(async (eventId) => ({
-      eventId,
-      changed: await syncEventHiddenFromArchivedMarkets(eventId),
-    })),
-  )
-  const hiddenChangedEventIds = hiddenSyncResults.filter((result) => result.changed).map((result) => result.eventId)
-  const hiddenChanged = hiddenChangedEventIds.length > 0
-  const changed = conditionChanged || eventResult.eventChanged || marketResult.marketChanged || hiddenChanged
-  const eventIdsForCacheInvalidation = new Set<string>()
+  const affectedEventIds = new Set(existingMarket ? [existingMarket.event_id] : [])
+  const affectedSeriesSlugs = new Set<string>()
+  let eventResult: ProcessEventResult | undefined
+  try {
+    const conditionChanged = await processCondition(market, timestamps)
+    eventResult = await processEvent(
+      metadata.event,
+      metadata.sports?.event,
+      metadata.sports?.market,
+      metadata,
+      market.creator,
+      timestamps.createdAtIso,
+      options.autoDeployNewEvents,
+      runtimeState,
+      affectedSeriesSlugs,
+    )
+    affectedEventIds.add(eventResult.eventId)
+    const marketResult = await processMarketData(
+      market,
+      metadata,
+      eventResult.eventId,
+      timestamps,
+      eventResult.sportsSourceCandidate,
+      existingMarket,
+    )
+    const changed =
+      conditionChanged || eventResult.eventChanged || marketResult.marketChanged || marketResult.listAffectingChange
 
-  if (conditionChanged || eventResult.eventChanged || marketResult.marketChanged) {
-    eventIdsForCacheInvalidation.add(eventResult.eventId)
-  }
-  for (const eventId of hiddenChangedEventIds) {
-    eventIdsForCacheInvalidation.add(eventId)
-  }
-
-  return {
-    eventIdForStatusUpdate: changed ? marketResult.eventIdForStatusUpdate : null,
-    eventIdsForCacheInvalidation: changed ? Array.from(eventIdsForCacheInvalidation) : [],
-    seriesSlugsForCacheInvalidation: changed ? eventResult.seriesSlugsForCacheInvalidation : [],
-    changed,
-    translationSourceChanged: eventResult.translationSourceChanged,
-    listAffectingChange: eventResult.listAffectingChange || hiddenChanged,
-    skippedExpired: false,
+    return {
+      eventIdsForStatusUpdate: Array.from(affectedEventIds),
+      eventIdsForCacheInvalidation: changed ? Array.from(affectedEventIds) : [],
+      seriesSlugsForCacheInvalidation: changed ? Array.from(affectedSeriesSlugs) : [],
+      changed,
+      translationSourceChanged: eventResult.translationSourceChanged,
+      listAffectingChange: eventResult.listAffectingChange || marketResult.listAffectingChange,
+      skippedExpired: false,
+    }
+  } catch (error) {
+    if (!eventResult) {
+      const rows = await db
+        .select({ id: eventsTable.id })
+        .from(eventsTable)
+        .where(eq(eventsTable.slug, eventSlug))
+        .limit(1)
+        .catch(() => [])
+      for (const row of rows) {
+        affectedEventIds.add(row.id)
+      }
+    }
+    throw new PartialMarketSyncError(
+      market.id,
+      error,
+      Array.from(affectedEventIds),
+      Array.from(affectedSeriesSlugs),
+      true,
+    )
   }
 }
 
@@ -957,20 +1014,31 @@ export function isMarketMetadataExpired(metadata: any, nowMs = Date.now()) {
   return Date.parse(endTimeIso) < nowMs - EXPIRED_MARKET_GRACE_MS
 }
 
-async function hasStoredMarket(conditionId: string) {
-  const rows = await db
-    .select({ condition_id: marketsTable.condition_id })
+async function loadExistingMarket(conditionId: string) {
+  const existingMarketRows = await db
+    .select({
+      condition_id: marketsTable.condition_id,
+      event_id: marketsTable.event_id,
+      is_resolved: marketsTable.is_resolved,
+      polymarket_condition_id: marketsTable.polymarket_condition_id,
+      metadata: marketsTable.metadata,
+      updated_at: marketsTable.updated_at,
+      slug: marketsTable.slug,
+      icon_url: marketsTable.icon_url,
+    })
     .from(marketsTable)
     .where(eq(marketsTable.condition_id, conditionId))
     .limit(1)
-
-  return rows.length > 0
+  return existingMarketRows[0]
 }
 
-async function syncEventHiddenFromArchivedMarkets(eventId: string): Promise<boolean> {
+async function syncEventHiddenFromArchivedMarkets(
+  eventId: string,
+  database: MarketMappingDatabase = db,
+): Promise<boolean> {
   const [marketRows, eventRows] = await Promise.all([
-    db.select({ metadata: marketsTable.metadata }).from(marketsTable).where(eq(marketsTable.event_id, eventId)),
-    db.select({ is_hidden: eventsTable.is_hidden }).from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1),
+    database.select({ metadata: marketsTable.metadata }).from(marketsTable).where(eq(marketsTable.event_id, eventId)),
+    database.select({ is_hidden: eventsTable.is_hidden }).from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1),
   ])
 
   const shouldHide = marketRows.some((row) => resolveStoredMetadataStatusFlag(row.metadata, ['archived'], false))
@@ -980,9 +1048,25 @@ async function syncEventHiddenFromArchivedMarkets(eventId: string): Promise<bool
     return false
   }
 
-  await db.update(eventsTable).set({ is_hidden: shouldHide, updated_at: new Date() }).where(eq(eventsTable.id, eventId))
+  await database
+    .update(eventsTable)
+    .set({ is_hidden: shouldHide, updated_at: new Date() })
+    .where(eq(eventsTable.id, eventId))
 
   return true
+}
+
+function changedSyncFields(table: Table, values: Record<string, unknown>, useExcluded = true) {
+  const columns = getColumns(table)
+  return or(
+    ...Object.entries(values)
+      .filter(([key, value]) => key !== 'updated_at' && value !== undefined)
+      .map(([key, value]) => {
+        const column = columns[key]
+        const incoming = useExcluded ? sql`excluded.${sql.identifier(column.name)}` : sql.param(value, column)
+        return sql`${column} IS DISTINCT FROM ${incoming}`
+      }),
+  )
 }
 
 async function processCondition(market: SubgraphCondition, timestamps: MarketTimestamps): Promise<boolean> {
@@ -1053,16 +1137,18 @@ async function processCondition(market: SubgraphCondition, timestamps: MarketTim
     return false
   }
 
-  await db
+  const changedRows = await db
     .insert(conditionsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [conditionsTable.id],
       set: payload,
+      setWhere: changedSyncFields(conditionsTable, payload),
     })
+    .returning({ id: conditionsTable.id })
 
   console.log(`Processed condition: ${market.id}`)
-  return true
+  return changedRows.length > 0
 }
 
 function normalizeTimestamp(rawValue: unknown): string | null {
@@ -1108,6 +1194,7 @@ async function processEvent(
   createdAtIso: string,
   autoDeployNewEvents: boolean,
   runtimeState: SyncRuntimeState,
+  affectedSeriesSlugs: Set<string>,
 ): Promise<ProcessEventResult> {
   if (!eventData || !eventData.slug || !eventData.title) {
     throw new Error(`Invalid event data: ${JSON.stringify(eventData)}`)
@@ -1221,6 +1308,12 @@ async function processEvent(
     .where(eq(eventsTable.slug, eventSlug))
     .limit(1)
   const existingEvent = existingEventRows[0]
+  const seriesSlugChanged = (existingEvent?.series_slug ?? null) !== eventSeriesSlug
+  if (seriesSlugChanged) {
+    for (const slug of getSeriesSlugsForCacheInvalidation(existingEvent?.series_slug, eventSeriesSlug)) {
+      affectedSeriesSlugs.add(slug)
+    }
+  }
   const existingEventSportsRows = existingEvent
     ? await db
         .select({
@@ -1335,8 +1428,6 @@ async function processEvent(
         listAffectingChange = true
       }
     }
-    const previousSeriesSlug = existingEvent.series_slug
-    const seriesSlugChanged = (existingEvent.series_slug ?? null) !== (eventSeriesSlug ?? null)
 
     if (existingEvent.enable_neg_risk !== enableNegRiskFlag) {
       updatePayload.enable_neg_risk = enableNegRiskFlag
@@ -1424,11 +1515,7 @@ async function processEvent(
     }
 
     if (Object.keys(updatePayload).length > 0) {
-      try {
-        await db.update(eventsTable).set(updatePayload).where(eq(eventsTable.id, existingEvent.id))
-      } catch (updateError) {
-        console.error(`Failed to update event ${existingEvent.id}:`, updateError)
-      }
+      await db.update(eventsTable).set(updatePayload).where(eq(eventsTable.id, existingEvent.id))
     }
 
     if (normalizedEventTags.size > 0) {
@@ -1445,7 +1532,7 @@ async function processEvent(
       }
     }
 
-    await upsertEventSportsMetadata(existingEvent.id, {
+    const sportsChanged = await upsertEventSportsMetadata(existingEvent.id, {
       sports_event_id: sportsEventId,
       sports_event_slug: sportsEventSlug,
       sports_parent_event_id: sportsParentEventId,
@@ -1477,15 +1564,13 @@ async function processEvent(
       sports_source_payload: sportsSourcePayload,
       sports_source_selected_at: sportsSourceSelectedAt,
     })
+    eventChanged ||= sportsChanged
 
     console.log(`Event ${eventSlug} already exists, using existing ID: ${existingEvent.id}`)
     return {
       eventId: existingEvent.id,
       eventChanged,
       translationSourceChanged,
-      seriesSlugsForCacheInvalidation: seriesSlugChanged
-        ? getSeriesSlugsForCacheInvalidation(previousSeriesSlug, eventSeriesSlug)
-        : [],
       listAffectingChange,
       sportsSourceCandidate,
     }
@@ -1582,7 +1667,6 @@ async function processEvent(
     eventId: newEvent.id,
     eventChanged: true,
     translationSourceChanged: true,
-    seriesSlugsForCacheInvalidation: getSeriesSlugsForCacheInvalidation(null, eventSeriesSlug),
     listAffectingChange: true,
     sportsSourceCandidate,
   }
@@ -1594,6 +1678,7 @@ async function processMarketData(
   eventId: string,
   timestamps: MarketTimestamps,
   sportsSourceCandidate: SportsSourceCandidate | null,
+  existingMarket: Awaited<ReturnType<typeof loadExistingMarket>> | undefined,
 ): Promise<ProcessMarketDataResult> {
   if (!eventId) {
     throw new Error(`Invalid eventId: ${eventId}. Event must be created first.`)
@@ -1607,21 +1692,6 @@ async function processMarketData(
   const shouldSyncPolymarketTokenIds =
     hasPolymarketTokenIdsField || (hasPolymarketConditionIdField && polymarketConditionId == null)
 
-  const existingMarketRows = await db
-    .select({
-      condition_id: marketsTable.condition_id,
-      event_id: marketsTable.event_id,
-      is_resolved: marketsTable.is_resolved,
-      polymarket_condition_id: marketsTable.polymarket_condition_id,
-      metadata: marketsTable.metadata,
-      updated_at: marketsTable.updated_at,
-      slug: marketsTable.slug,
-      icon_url: marketsTable.icon_url,
-    })
-    .from(marketsTable)
-    .where(eq(marketsTable.condition_id, market.id))
-    .limit(1)
-  const existingMarket = existingMarketRows[0]
   const existingOutcomeRows =
     existingMarket && shouldSyncPolymarketTokenIds
       ? await db
@@ -1645,7 +1715,7 @@ async function processMarketData(
     : false
 
   const marketAlreadyExists = Boolean(existingMarket)
-  const eventIdForStatusUpdate = existingMarket?.event_id ?? eventId
+  const eventMoved = Boolean(existingMarket && existingMarket.event_id !== eventId)
   const incomingUpdatedAtMs = Date.parse(timestamps.updatedAtIso)
   const existingUpdatedAtMs = existingMarket?.updated_at ? new Date(existingMarket.updated_at).getTime() : Number.NaN
   const marketIconReference = normalizeAssetReference(metadata.icon)
@@ -1667,10 +1737,19 @@ async function processMarketData(
     (shouldDownloadMarketIcon(existingMarket, marketIconReference) || shouldUseCanonicalMarketIcon),
   )
   const marketClarifications = resolveMarketClarificationsUpdate(metadata, existingMarket?.metadata)
+  const storedMetadata = { ...metadata }
+  delete storedMetadata.mirror_condition_id
+  delete storedMetadata.mirror_outcome_token_ids
+  delete storedMetadata.market_clarifications
+  if (marketClarifications.notes !== undefined) {
+    storedMetadata.market_clarifications = marketClarifications.notes
+  }
+  const serializedMetadata = JSON.stringify(storedMetadata)
   const marketNeedsUpdate =
     !existingMarket ||
     !Number.isFinite(existingUpdatedAtMs) ||
     incomingUpdatedAtMs > existingUpdatedAtMs ||
+    existingMarket.metadata !== serializedMetadata ||
     existingMarket.event_id !== eventId ||
     existingMarket.is_resolved !== market.resolved ||
     (hasPolymarketConditionIdField &&
@@ -1707,9 +1786,8 @@ async function processMarketData(
     }
 
     return {
-      eventIdForStatusUpdate,
-      eventIdsForHiddenSync: [],
       marketChanged: payoutsChanged || mirrorStatusChanged,
+      listAffectingChange: false,
     }
   }
 
@@ -1779,13 +1857,6 @@ async function processMarketData(
   const sportsTeams = sportsAssets.teams
   const sportsTeamLogoUrls = sportsAssets.logo_urls
   const normalizedMarketEndTime = normalizeTimestamp(metadata.end_time)
-  const storedMetadata = { ...metadata }
-  delete storedMetadata.mirror_condition_id
-  delete storedMetadata.mirror_outcome_token_ids
-  delete storedMetadata.market_clarifications
-  if (marketClarifications.notes !== undefined) {
-    storedMetadata.market_clarifications = marketClarifications.notes
-  }
 
   const conditionUpdate: Record<string, any> = {}
   if (umaRequestTxHash) {
@@ -1806,8 +1877,15 @@ async function processMarketData(
   if (mirrorUmaOracleAddress) {
     conditionUpdate.mirror_uma_oracle_address = mirrorUmaOracleAddress
   }
+  let marketChanged = false
+  let hiddenChanged = false
   if (Object.keys(conditionUpdate).length > 0) {
-    await db.update(conditionsTable).set(conditionUpdate).where(eq(conditionsTable.id, market.id))
+    const changedRows = await db
+      .update(conditionsTable)
+      .set(conditionUpdate)
+      .where(and(eq(conditionsTable.id, market.id), changedSyncFields(conditionsTable, conditionUpdate, false)))
+      .returning({ id: conditionsTable.id })
+    marketChanged = changedRows.length > 0
   }
 
   const marketData: typeof marketsTable.$inferInsert = {
@@ -1822,7 +1900,7 @@ async function processMarketData(
     slug: String(metadata.slug),
     short_title: normalizeStringField(metadata.short_title),
     icon_url: iconUrl ?? (existingMarket?.icon_url || null),
-    metadata: JSON.stringify(storedMetadata),
+    metadata: serializedMetadata,
     question: question ?? null,
     market_rules: marketRules ?? null,
     resolution_source: resolutionSource ?? null,
@@ -1844,22 +1922,26 @@ async function processMarketData(
 
   try {
     await db.transaction(async (transaction) => {
-      await transaction
+      const changedRows = await transaction
         .insert(marketsTable)
         .values(marketData)
         .onConflictDoUpdate({
           target: [marketsTable.condition_id],
           set: marketData,
+          setWhere: changedSyncFields(marketsTable, marketData),
         })
+        .returning({ id: marketsTable.condition_id })
+      marketChanged ||= changedRows.length > 0
 
       if (metadata.outcomes?.length > 0) {
-        await processOutcomes(
+        const outcomesChanged = await processOutcomes(
           market.id,
           metadata.outcomes,
           polymarketTokenIds,
           shouldSyncPolymarketTokenIds,
           transaction,
         )
+        marketChanged ||= outcomesChanged
         if (shouldSyncPolymarketTokenIds) {
           for (const row of existingOutcomeRows) {
             if (row.outcomeIndex >= metadata.outcomes.length && row.polymarketTokenId != null) {
@@ -1867,35 +1949,46 @@ async function processMarketData(
                 .update(outcomesTable)
                 .set({ polymarket_token_id: null, updated_at: new Date() })
                 .where(eq(outcomesTable.token_id, row.tokenId))
+              marketChanged = true
             }
           }
         }
       } else if (shouldSyncPolymarketTokenIds) {
         for (const row of existingOutcomeRows) {
+          const tokenId = polymarketTokenIds[row.outcomeIndex] ?? null
+          if (row.polymarketTokenId === tokenId) {
+            continue
+          }
           await transaction
             .update(outcomesTable)
             .set({
-              polymarket_token_id: polymarketTokenIds[row.outcomeIndex] ?? null,
+              polymarket_token_id: tokenId,
               updated_at: new Date(),
             })
             .where(eq(outcomesTable.token_id, row.tokenId))
+          marketChanged = true
         }
       }
 
       for (const mirrorEventId of Array.from(
         new Set([eventId, existingMarket?.event_id].filter((value): value is string => Boolean(value))),
       )) {
-        await syncEventPolymarketMirrorStatus(mirrorEventId, transaction)
+        const mirrorStatusChanged = await syncEventPolymarketMirrorStatus(mirrorEventId, transaction)
+        marketChanged ||= mirrorStatusChanged
+      }
+      for (const hiddenEventId of eventIdsForHiddenSync) {
+        const changed = await syncEventHiddenFromArchivedMarkets(hiddenEventId, transaction)
+        hiddenChanged ||= changed
+      }
+      if (eventMoved && existingMarket) {
+        await updateEventStatusesFromMarketsBatch([existingMarket.event_id, eventId], transaction)
       }
     })
   } catch (error) {
-    throw new RetryableMarketSyncError(
-      `Failed to atomically synchronize Polymarket mappings for market ${market.id}.`,
-      error,
-    )
+    throw new RetryableMarketSyncError(`Failed to atomically synchronize market ${market.id}.`, error)
   }
 
-  await upsertMarketSportsMetadata(market.id, {
+  const sportsChanged = await upsertMarketSportsMetadata(market.id, {
     event_id: eventId,
     sports_market_type: sportsMarketType,
     sports_line: sportsLine,
@@ -1921,18 +2014,15 @@ async function processMarketData(
     sports_source_payload: sportsSourcePayload,
   })
 
-  if (market.resolved) {
-    await syncMissingOnChainResolvedPayouts(market.id)
-  }
+  const payoutsChanged = market.resolved ? await syncMissingOnChainResolvedPayouts(market.id) : false
 
   return {
-    eventIdForStatusUpdate,
-    eventIdsForHiddenSync: Array.from(eventIdsForHiddenSync),
-    marketChanged: true,
+    marketChanged: marketChanged || sportsChanged || payoutsChanged,
+    listAffectingChange: eventMoved || hiddenChanged,
   }
 }
 
-async function updateEventStatusesFromMarketsBatch(eventIds: string[]) {
+async function updateEventStatusesFromMarketsBatch(eventIds: string[], database: MarketMappingDatabase = db) {
   const uniqueEventIds = Array.from(new Set(eventIds.filter(Boolean)))
   if (uniqueEventIds.length === 0) {
     return [] as string[]
@@ -1940,7 +2030,7 @@ async function updateEventStatusesFromMarketsBatch(eventIds: string[]) {
   const changedEventIds: string[] = []
 
   const [currentEvents, marketRows] = await Promise.all([
-    db
+    database
       .select({
         id: eventsTable.id,
         slug: eventsTable.slug,
@@ -1949,7 +2039,7 @@ async function updateEventStatusesFromMarketsBatch(eventIds: string[]) {
       })
       .from(eventsTable)
       .where(inArray(eventsTable.id, uniqueEventIds)),
-    db
+    database
       .select({
         event_id: marketsTable.event_id,
         is_active: marketsTable.is_active,
@@ -2018,7 +2108,7 @@ async function updateEventStatusesFromMarketsBatch(eventIds: string[]) {
       continue
     }
 
-    await db
+    await database
       .update(eventsTable)
       .set({ status: nextStatus, resolved_at: resolvedAtUpdate })
       .where(eq(eventsTable.id, eventId))
@@ -2653,10 +2743,16 @@ async function processOutcomes(
     updatePayload.polymarket_token_id = sql`EXCLUDED.polymarket_token_id`
   }
 
-  await database.insert(outcomesTable).values(outcomeData).onConflictDoUpdate({
-    target: outcomesTable.token_id,
-    set: updatePayload,
-  })
+  const changedRows = await database
+    .insert(outcomesTable)
+    .values(outcomeData)
+    .onConflictDoUpdate({
+      target: outcomesTable.token_id,
+      set: updatePayload,
+      setWhere: changedSyncFields(outcomesTable, updatePayload),
+    })
+    .returning({ id: outcomesTable.token_id })
+  return changedRows.length > 0
 }
 
 export function normalizePolymarketOutcomeTokenIds(value: unknown) {
@@ -3201,17 +3297,20 @@ async function upsertEventSportsMetadata(eventId: string, input: EventSportsMeta
   }
 
   if (!hasSportsData) {
-    return
+    return false
   }
 
   payload.updated_at = new Date()
-  await db
+  const changedRows = await db
     .insert(eventSportsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [eventSportsTable.event_id],
       set: payload,
+      setWhere: changedSyncFields(eventSportsTable, payload),
     })
+    .returning({ id: eventSportsTable.event_id })
+  return changedRows.length > 0
 }
 
 async function upsertMarketSportsMetadata(conditionId: string, input: MarketSportsMetadataInput) {
@@ -3286,17 +3385,20 @@ async function upsertMarketSportsMetadata(conditionId: string, input: MarketSpor
   }
 
   if (!hasSportsData) {
-    return
+    return false
   }
 
   payload.updated_at = new Date()
-  await db
+  const changedRows = await db
     .insert(marketSportsTable)
     .values(payload)
     .onConflictDoUpdate({
       target: [marketSportsTable.condition_id],
       set: payload,
+      setWhere: changedSyncFields(marketSportsTable, payload),
     })
+    .returning({ id: marketSportsTable.condition_id })
+  return changedRows.length > 0
 }
 
 function normalizeStringField(value: unknown): string | null {

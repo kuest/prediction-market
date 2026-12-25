@@ -132,6 +132,27 @@ describe('structuredData', () => {
     expect(structuredData.website.publisher).toEqual({ '@id': 'https://kuest.example#organization' })
   })
 
+  it('uses the localized parent event URL for a redundant settled Up/Down market', () => {
+    process.env.SITE_URL = 'https://kuest.example'
+    const event = createEventFixture()
+    event.slug = 'btc-updown-15m-1764540000'
+    event.series_slug = 'btc-up-or-down-15m'
+    event.status = 'resolved'
+    event.markets[0].slug = event.slug
+
+    const data = buildEventStructuredData({
+      event,
+      locale: 'pt',
+      pagePath: `/event/${event.slug}/${event.slug}`,
+      marketSlug: event.slug,
+      site: createDefaultThemeSiteIdentity(),
+    })
+    const canonical = `https://kuest.example/pt/event/${event.slug}`
+    expect(data.event.url).toBe(canonical)
+    expect(data.event['@id']).toBe(`${canonical}#event`)
+    expect(data.breadcrumbList.itemListElement).toContainEqual(expect.objectContaining({ item: canonical }))
+  })
+
   it('builds event, breadcrumb, and faq structured data for event pages', () => {
     process.env.SITE_URL = 'https://kuest.example'
 

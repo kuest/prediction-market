@@ -7,7 +7,7 @@ import { withLocalePrefix } from '@/lib/locale-path'
 
 export interface SitemapRouteEntry {
   path: string
-  lastModified: string
+  lastModified?: string
 }
 
 export interface SitemapRenderOptions {
@@ -62,7 +62,7 @@ export function partitionSitemapEntries(entries: SitemapRouteEntry[], options: S
     // Each localized row repeats every language link, including x-default.
     const alternateBytes = urlBytes + estimateXmlBytes(defaultUrl) + (urls.length + 1) * XML_ALTERNATE_MARKUP_BYTES
     const entryBytes =
-      urlBytes + urls.length * (alternateBytes + XML_URL_MARKUP_BYTES + estimateXmlBytes(entry.lastModified))
+      urlBytes + urls.length * (alternateBytes + XML_URL_MARKUP_BYTES + estimateXmlBytes(entry.lastModified ?? ''))
 
     if (
       chunk.length > 0 &&

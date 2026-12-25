@@ -3910,6 +3910,8 @@ export const EventRepository = {
     QueryResult<{
       slug: string
       series_slug: string | null
+      status: string
+      total_markets_count: number | null
       sports_sport_slug: string | null
       sports_league_slug: string | null
       sports_event_slug: string | null
@@ -3925,6 +3927,8 @@ export const EventRepository = {
         id: string
         slug: string
         series_slug: string | null
+        status: string
+        total_markets_count: number | null
         sports_sport_slug: string | null
         sports_league_slug: string | null
         sports_series_slug: string | null
@@ -3938,6 +3942,8 @@ export const EventRepository = {
             id: events.id,
             slug: events.slug,
             series_slug: events.series_slug,
+            status: events.status,
+            total_markets_count: events.total_markets_count,
             sports_sport_slug: event_sports.sports_sport_slug,
             sports_league_slug: event_sports.sports_league_slug,
             sports_series_slug: event_sports.sports_series_slug,
@@ -3972,6 +3978,8 @@ export const EventRepository = {
         data: {
           slug: eventRow.slug,
           series_slug: eventRow.series_slug,
+          status: eventRow.status,
+          total_markets_count: eventRow.total_markets_count,
           sports_sport_slug: sportsSlugResolver
             ? resolveCanonicalSportsSportSlug(sportsSlugResolver, {
                 sportsSportSlug: eventRow.sports_sport_slug,
