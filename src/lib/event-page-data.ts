@@ -83,7 +83,7 @@ export async function loadEventPagePublicContentData(
 
   const seriesSlug = event.series_slug?.trim()
   let liveChartConfig: EventLiveChartConfig | null = null
-  if (seriesSlug) {
+  if (seriesSlug && event.total_markets_count === 1) {
     try {
       const config = await EventRepository.getLiveChartConfigBySeriesSlug(
         seriesSlug,
