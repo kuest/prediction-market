@@ -34,6 +34,7 @@ const event = {
   title: 'Bitcoin up or down',
   series_slug: 'btc-5m',
   status: 'active',
+  total_markets_count: 1,
   end_date: '2026-11-15T16:00:00Z',
   created_at: '2026-11-15T15:55:00Z',
   markets: [],
@@ -85,6 +86,57 @@ describe('event page first-load data', () => {
     expect(mocks.series).not.toHaveBeenCalled()
     expect(result?.liveChartConfig).toEqual({ series_slug: 'group-series' })
     expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
+  })
+
+  it.each(['active', 'resolved', 'archived'] as const)(
+    'does not degrade %s multi-market events through unused chart configuration',
+    async (status) => {
+      const grouped = { ...event, status, total_markets_count: 2 }
+      mocks.event.mockResolvedValue({ data: grouped, error: null })
+      mocks.chart.mockRejectedValue(new Error('Database temporarily unavailable'))
+
+      const result = await loadEventPagePublicContentData(event.slug, 'en')
+
+      expect(result?.event).toBe(grouped)
+      expect(result?.isDegraded).toBe(false)
+      expect(result?.liveChartConfig).toBeNull()
+      expect(result?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
+      expect(mocks.chart).not.toHaveBeenCalled()
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({
+        stale: status === 'active' ? 60 : 300,
+        revalidate: Infinity,
+        expire: Infinity,
+      })
+    },
+  )
+
+  it('keeps a single-market event on the on-change policy from creation through resolution', async () => {
+    const config = { series_slug: event.series_slug, enabled: true }
+    mocks.chart.mockResolvedValue({ data: config, error: null })
+
+    for (const status of ['active', 'active', 'resolved'] as const) {
+      mocks.event.mockResolvedValue({ data: { ...event, status }, error: null })
+      const result = await loadEventPagePublicContentData(event.slug, 'en')
+      expect(result?.event.status).toBe(status)
+      expect(result?.liveChartConfig).toEqual(config)
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({
+        stale: status === 'active' ? 60 : 300,
+        revalidate: Infinity,
+        expire: Infinity,
+      })
+    }
+  })
+
+  it('retries settled single-market chart configuration when the historical chart is unavailable', async () => {
+    mocks.event.mockResolvedValue({ data: { ...event, status: 'resolved' }, error: null })
+    mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
+    const partial = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(partial?.isDegraded).toBe(true)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
+    const recovered = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(recovered?.isDegraded).toBe(false)
+    expect(mocks.chart).toHaveBeenLastCalledWith(event.series_slug, true)
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 300, revalidate: Infinity, expire: Infinity })
   })
 
   it('uses the short retry policy for missing event data', async () => {
