@@ -1,26 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
-.idea
-.kiro
-.vscode/*
-!.vscode/extensions.json
-!.vscode/settings.json
-.aider
-.cursor
-.codex
-.agents
-openspec
-AGENTS.md
-
 # dependencies
 /node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
 
 # testing
 /coverage
@@ -37,9 +18,6 @@ AGENTS.md
 *.pem
 
 # debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 bun-debug.log*
 
 # env files (can opt-in for committing if needed)
