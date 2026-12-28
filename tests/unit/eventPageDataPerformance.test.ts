@@ -127,17 +127,20 @@ describe('event page first-load data', () => {
     }
   })
 
-  it('retries settled single-market chart configuration when the historical chart is unavailable', async () => {
-    mocks.event.mockResolvedValue({ data: { ...event, status: 'resolved' }, error: null })
-    mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
-    const partial = await loadEventPagePublicContentData(event.slug, 'en')
-    expect(partial?.isDegraded).toBe(true)
-    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
-    const recovered = await loadEventPagePublicContentData(event.slug, 'en')
-    expect(recovered?.isDegraded).toBe(false)
-    expect(mocks.chart).toHaveBeenLastCalledWith(event.series_slug, true)
-    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 300, revalidate: Infinity, expire: Infinity })
-  })
+  it.each(['resolved', 'archived'] as const)(
+    'retries %s single-market chart configuration without minute-by-minute regeneration',
+    async (status) => {
+      mocks.event.mockResolvedValue({ data: { ...event, status }, error: null })
+      mocks.chart.mockRejectedValueOnce(new Error('Database temporarily unavailable'))
+      const partial = await loadEventPagePublicContentData(event.slug, 'en')
+      expect(partial?.isDegraded).toBe(true)
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 900, expire: 3_660 })
+      const recovered = await loadEventPagePublicContentData(event.slug, 'en')
+      expect(recovered?.isDegraded).toBe(false)
+      expect(mocks.chart).toHaveBeenLastCalledWith(event.series_slug, true)
+      expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 300, revalidate: Infinity, expire: Infinity })
+    },
+  )
 
   it('uses the short retry policy for missing event data', async () => {
     mocks.event.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })

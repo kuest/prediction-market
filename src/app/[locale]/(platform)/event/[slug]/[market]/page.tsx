@@ -5,14 +5,14 @@ import { notFound } from 'next/navigation'
 
 import EventContent from '@/app/[locale]/(platform)/event/[slug]/_components/EventContent'
 import EventStructuredData from '@/components/seo/EventStructuredData'
-import { redirect } from '@/i18n/navigation'
+import { permanentRedirect, redirect } from '@/i18n/navigation'
 import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
 import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
 import { getEventPageCacheLife } from '@/lib/event-page-cache'
 import { getEventRouteBySlug, loadEventPagePublicContentData } from '@/lib/event-page-data'
-import { resolveEventMarketPath } from '@/lib/events-routing'
+import { isRedundantSettledUpDownMarket, resolveEventMarketPath, resolveEventPagePath } from '@/lib/events-routing'
 import {
   getPublicShellStaticParams,
   shouldBypassPublicShellPlaceholder,
@@ -48,11 +48,22 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
   const locale = await getRootLocale()
   cacheTag(cacheTags.event(slug))
 
-  // Avoid a route lookup waterfall; missing events stop before external price hydration.
+  const route = getEventRouteBySlug(slug)
+  if (slug === market) {
+    const eventRoute = await route
+    if (!eventRoute) {
+      notFound()
+    }
+    if (isRedundantSettledUpDownMarket(eventRoute, market)) {
+      cacheLife('max')
+      permanentRedirect({ href: resolveEventPagePath(eventRoute), locale })
+    }
+  }
+
   const [eventPageData, runtimeTheme] = await Promise.all([
     loadEventPagePublicContentData(slug, locale),
     loadRuntimeThemeState(),
-    getEventRouteBySlug(slug).then(function validateEventRoute(eventRoute) {
+    route.then(function validateEventRoute(eventRoute) {
       if (!eventRoute) {
         notFound()
       }

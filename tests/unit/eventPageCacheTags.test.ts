@@ -31,7 +31,9 @@ describe('event page cache tags', () => {
       revalidate: Infinity,
       expire: Infinity,
     })
-    expect(getEventPageCacheLife(event, true)).toBe(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    expect(getEventPageCacheLife(event, true)).toEqual(
+      status === 'active' ? PUBLIC_EVENT_PAGE_CACHE_LIFE : { stale: 60, revalidate: 900, expire: 3_660 },
+    )
   })
 
   it.each([
@@ -41,6 +43,7 @@ describe('event page cache tags', () => {
   ])('preserves score freshness for sports identified by %j', (details) => {
     expect(getEventPageCacheLife({ status: 'active', ...details })).toBe(PUBLIC_EVENT_PAGE_CACHE_LIFE)
     expect(getEventPageCacheLife({ status: 'resolved', ...details })).toBe(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+    expect(getEventPageCacheLife({ status: 'resolved', ...details }, true)).toBe(PUBLIC_EVENT_PAGE_CACHE_LIFE)
   })
 
   it.each(cachedEventPages)('tags $functionName with its event slug', ({ functionName, path }) => {

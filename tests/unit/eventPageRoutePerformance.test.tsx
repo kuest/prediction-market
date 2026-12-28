@@ -11,6 +11,7 @@ const mocks = hoisted(() => ({
   loadEventPagePublicContentData: mock(),
   loadRuntimeThemeState: mock(),
   redirect: mock(),
+  permanentRedirect: mock(),
   notFound: mock(),
   buildTranslatedEventFaqItems: mock(),
 }))
@@ -26,6 +27,7 @@ void mock.module('next/navigation', () => ({
 }))
 void mock.module('@/i18n/navigation', () => ({
   redirect: (...args: unknown[]) => mocks.redirect(...args),
+  permanentRedirect: (...args: unknown[]) => mocks.permanentRedirect(...args),
 }))
 void mock.module('@/i18n/root-locale', () => ({ getRootLocale: async () => 'pt' }))
 void mock.module('@/lib/event-page-data', () => ({
@@ -73,8 +75,8 @@ const variants = [
   { name: 'market page', market: 'winner', canonicalPath: '/sports/soccer/team-a-team-b/winner' },
 ] as const
 
-async function startRendering(market: string | undefined) {
-  const params = Promise.resolve({ locale: 'pt', slug: 'legacy-match', market: market ?? 'winner' })
+async function startRendering(market: string | undefined, slug = 'legacy-match') {
+  const params = Promise.resolve({ locale: 'pt', slug, market: market ?? 'winner' })
   const shell = market ? await EventMarketPage({ params } as any) : await EventPage({ params } as any)
   if (!shell || typeof shell.type !== 'function') {
     throw new Error('Expected the cached event server component')
@@ -94,9 +96,49 @@ describe('cold event route loading', () => {
     mocks.redirect.mockReset().mockImplementation(() => {
       throw new Error('canonical-redirect')
     })
+    mocks.permanentRedirect.mockReset().mockImplementation(() => {
+      throw new Error('permanent-redirect')
+    })
     mocks.notFound.mockReset().mockImplementation(() => {
       throw new Error('not-found')
     })
+  })
+
+  it('permanently redirects a resolved single-market Up/Down alias without loading page data', async () => {
+    const slug = 'btc-updown-15m-1764540000'
+    mocks.getEventRouteBySlug.mockResolvedValue({
+      slug,
+      series_slug: 'btc-up-or-down-15m',
+      status: 'resolved',
+      total_markets_count: 1,
+    })
+    mocks.loadEventPagePublicContentData.mockResolvedValue({ event: { slug, status: 'resolved' } })
+    mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
+
+    const { rendering } = await startRendering(slug, slug)
+
+    await expect(rendering).rejects.toThrow('permanent-redirect')
+    expect(mocks.permanentRedirect).toHaveBeenCalledWith({ href: '/event/' + slug, locale: 'pt' })
+    expect(mocks.loadEventPagePublicContentData).not.toHaveBeenCalled()
+    expect(mocks.loadRuntimeThemeState).not.toHaveBeenCalled()
+    expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { status: 'active', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
+    { status: 'resolved', total_markets_count: 2, series_slug: 'btc-up-or-down-15m' },
+    { status: 'resolved', total_markets_count: 1, series_slug: 'other-series' },
+  ])('preserves non-redundant market pages: %j', async (details) => {
+    const slug = 'btc-updown-15m-1764540000'
+    const event = { slug, ...details }
+    mocks.getEventRouteBySlug.mockResolvedValue(event)
+    mocks.loadEventPagePublicContentData.mockResolvedValue({ event })
+    mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
+
+    const { rendering } = await startRendering(slug, slug)
+    await rendering
+    expect(mocks.permanentRedirect).not.toHaveBeenCalled()
+    expect(mocks.loadEventPagePublicContentData).toHaveBeenCalledWith(slug, 'pt')
   })
 
   it.each(variants)('redirects a cold $name before content or theme finish', async ({ market, canonicalPath }) => {

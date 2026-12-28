@@ -37,7 +37,7 @@ type EventPageCacheState = Pick<
 >
 
 export function getEventPageCacheLife(event?: EventPageCacheState, isDegraded = false) {
-  if (!event || isDegraded) {
+  if (!event) {
     return PUBLIC_EVENT_PAGE_CACHE_LIFE
   }
 
@@ -54,6 +54,9 @@ export function getEventPageCacheLife(event?: EventPageCacheState, isDegraded = 
   )
   const isFinal = isFinalEventPageStatus(event.status)
 
+  if (isDegraded) {
+    return isFinal && !isSports ? { ...PUBLIC_EVENT_PAGE_CACHE_LIFE, revalidate: 900 } : PUBLIC_EVENT_PAGE_CACHE_LIFE
+  }
   if (isSports) {
     return isFinal ? RESOLVED_EVENT_PAGE_CACHE_LIFE : PUBLIC_EVENT_PAGE_CACHE_LIFE
   }
