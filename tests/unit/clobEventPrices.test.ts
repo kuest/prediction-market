@@ -96,6 +96,16 @@ describe('event display prices', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('bounds individual price retries across multiple sparse batches', async () => {
+    const fetchMock = mock(async () => Response.json({}))
+    stubGlobal('fetch', fetchMock)
+
+    const prices = await fetchOutcomePrices(Array.from({ length: 501 }, (_, index) => `missing-${index}`))
+
+    expect(prices.size).toBe(0)
+    expect(fetchMock).toHaveBeenCalledTimes(18)
+  })
+
   it('retains prices already loaded when a later batch fails', async () => {
     const tokenIds = Array.from({ length: 501 }, (_, index) => `token-${index}`)
     const batchPrices = Object.fromEntries(tokenIds.slice(0, 500).map((tokenId) => [tokenId, { BUY: '0.64' }]))

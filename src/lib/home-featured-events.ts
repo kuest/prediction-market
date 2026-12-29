@@ -364,12 +364,12 @@ async function loadHomeFeaturedLiveChartConfig(seriesSlug: string) {
   return EventRepository.getLiveChartConfigBySeriesSlug(seriesSlug)
 }
 
-async function loadHomeFeaturedSeriesEvents(seriesSlug: string) {
+async function loadHomeFeaturedSeriesEvents(seriesSlug: string, currentSlug: string, minimumEnd: number) {
   'use cache'
   cacheLife(HOME_INITIAL_EVENTS_CACHE_LIFE)
   cacheTag(cacheTags.eventsList, cacheTags.homeFeaturedEvents)
 
-  return EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
+  return EventRepository.getSeriesEventsBySeriesSlug(seriesSlug, { mode: 'next', currentSlug, minimumEnd })
 }
 
 function buildHomeFeaturedRolloverEvent(
@@ -976,7 +976,9 @@ export async function listHomeFeaturedEvents(
 
       const [configResult, seriesEventsResult] = await Promise.all([
         loadHomeFeaturedLiveChartConfig(event.series_slug),
-        loadHomeFeaturedSeriesEvents(event.series_slug),
+        resolveHomeFeaturedEventEndTimestamp(event) == null
+          ? Promise.resolve({ data: [], error: null })
+          : loadHomeFeaturedSeriesEvents(event.series_slug, event.slug, resolveHomeFeaturedEventEndTimestamp(event)!),
       ])
       if (configResult.error) {
         console.warn('Failed to load featured event live chart config:', configResult.error)

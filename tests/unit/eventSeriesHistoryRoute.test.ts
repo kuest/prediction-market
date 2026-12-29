@@ -100,6 +100,10 @@ describe('event series history route', () => {
     const response = await GET(new Request('https://example.com/api/events/series?eventSlug=old-0&view=navigation'))
     const data = await response.json()
 
+    expect(mocks.getSeriesEventsBySeriesSlug).toHaveBeenCalledWith('btc-15m', {
+      mode: 'navigation',
+      currentSlug: 'old-0',
+    })
     expect(data).toHaveLength(6)
     expect(data).toContainEqual(upcoming)
   })

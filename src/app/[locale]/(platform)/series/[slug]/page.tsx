@@ -94,7 +94,10 @@ export default async function SeriesPage({ params }: SeriesPageProps) {
     notFound()
   }
 
-  const seriesEventsResult = await EventRepository.getSeriesEventsBySeriesSlug(normalizedSeriesSlug)
+  const seriesEventsResult = await EventRepository.getSeriesEventsBySeriesSlug(normalizedSeriesSlug, {
+    mode: 'redirect',
+    now: Date.now(),
+  })
   if (seriesEventsResult.error) {
     notFound()
   }

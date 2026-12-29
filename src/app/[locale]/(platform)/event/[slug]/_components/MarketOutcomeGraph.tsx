@@ -36,6 +36,7 @@ import { useWindowSize } from '@/hooks/useWindowSize'
 import { OUTCOME_INDEX } from '@/lib/constants'
 import { formatCurrency, formatDate } from '@/lib/formatters'
 import { resolveDisplayPrice } from '@/lib/market-chance'
+import { needsLiveMarketPrices } from '@/lib/market-settlement'
 import { isMarketNew } from '@/lib/utils'
 
 interface MarketOutcomeGraphProps {
@@ -265,7 +266,7 @@ export default function MarketOutcomeGraph({
     targets: marketTargets,
     eventCreatedAt,
   })
-  const marketQuotesByMarket = useEventMarketQuotes(marketTargets)
+  const marketQuotesByMarket = useEventMarketQuotes(marketTargets, { enabled: needsLiveMarketPrices(market) })
   const liveYesChance = useMemo(() => {
     const quote = marketQuotesByMarket[market.condition_id]
     const lastTrade = latestRawPrices[market.condition_id]

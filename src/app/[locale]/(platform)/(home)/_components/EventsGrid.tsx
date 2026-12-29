@@ -37,6 +37,7 @@ import {
 } from '@/lib/home-events-query'
 import { getDefaultHomeRouteSortBy } from '@/lib/home-route-sort'
 import { resolveHomeCardDisplayPrice } from '@/lib/market-chance'
+import { needsLiveMarketPrices } from '@/lib/market-settlement'
 import { buildHomeSportsMoneylineModel } from '@/lib/sports-home-card'
 import { useUser } from '@/stores/useUser'
 
@@ -354,7 +355,10 @@ function useHomeLivePriceOverrides({
     [hydrationSafeEventsToRender, livePriceEventIds],
   )
   const marketTargets = useMemo(
-    () => livePriceEvents.flatMap((event) => buildMarketTargets(resolveHomeCardMarkets(event))),
+    () =>
+      livePriceEvents.flatMap((event) =>
+        buildMarketTargets(resolveHomeCardMarkets(event).filter(needsLiveMarketPrices)),
+      ),
     [livePriceEvents],
   )
   const marketQuotesByMarket = useEventMarketQuotes(marketTargets)

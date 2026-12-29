@@ -21,6 +21,7 @@ import { useCurrentTimestamp } from '@/hooks/useCurrentTimestamp'
 import { fetchEventsApi } from '@/lib/events-api'
 import { filterHomeEvents, HOME_EVENTS_PAGE_SIZE, isEventResolvedLike } from '@/lib/home-events'
 import { resolveDisplayPrice } from '@/lib/market-chance'
+import { needsLiveMarketPrices } from '@/lib/market-settlement'
 import { cn } from '@/lib/utils'
 import { useUser } from '@/stores/useUser'
 
@@ -268,7 +269,10 @@ function useSportsVisibleEvents({
 
 function useSportsLivePriceOverrides(visibleEvents: Event[]) {
   const marketTargets = useMemo(
-    () => visibleEvents.flatMap((event) => buildMarketTargets(resolveSportsCardMarkets(event))),
+    () =>
+      visibleEvents.flatMap((event) =>
+        buildMarketTargets(resolveSportsCardMarkets(event).filter(needsLiveMarketPrices)),
+      ),
     [visibleEvents],
   )
   const marketQuotesByMarket = useEventMarketQuotes(marketTargets)

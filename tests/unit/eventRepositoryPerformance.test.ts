@@ -210,7 +210,7 @@ describe('event repository first-load queries', () => {
     })
   })
 
-  it('projects only page metadata and combines localized fields without changing historical prices', async () => {
+  it('projects page metadata and combines localized fields while using persisted settlement prices', async () => {
     const slug = 'btc-updown-15m-1792299600'
     const source = {
       id: 'btc',
@@ -260,12 +260,7 @@ describe('event repository first-load queries', () => {
         ),
       )
       .mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-5m', enabled: true }])))
-    mocks.outcomePrices.mockResolvedValue(
-      new Map([
-        ['up-token', { buy: 0.98, sell: 0.98 }],
-        ['down-token', { buy: 0.02, sell: 0.02 }],
-      ]),
-    )
+    mocks.outcomePrices.mockResolvedValue(new Map())
     stubGlobal(
       'fetch',
       mock(async () =>
@@ -298,12 +293,13 @@ describe('event repository first-load queries', () => {
       rules: 'Übersetzte Regeln',
       has_live_chart: true,
     })
+    expect(mocks.outcomePrices).toHaveBeenCalledWith([])
     expect(result.data?.markets[0]).toMatchObject({
-      price: 0.98,
+      price: 1,
       accepting_orders: false,
       outcomes: [
-        { payout_value: 1, buy_price: 0.98, last_trade_price: 0.97 },
-        { payout_value: 0, buy_price: 0.02, last_trade_price: 0.03 },
+        { payout_value: 1, buy_price: undefined, last_trade_price: undefined },
+        { payout_value: 0, buy_price: undefined, last_trade_price: undefined },
       ],
     })
 

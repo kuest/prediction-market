@@ -13,6 +13,7 @@ import {
   ilike,
   inArray,
   is,
+  ne,
   not,
   or,
   SQL,
@@ -85,6 +86,7 @@ import {
 import { buildPublicEventListVisibilityCondition, HIDE_FROM_NEW_TAG_SLUG } from '@/lib/event-visibility'
 import { isRedundantSettledUpDownMarket, resolveSportsSection } from '@/lib/events-routing'
 import { resolveDisplayPrice } from '@/lib/market-chance'
+import { getMarketSettlementPayouts, needsLiveMarketPrices } from '@/lib/market-settlement'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
   isSportsAuxiliaryEventSlug,
@@ -1068,7 +1070,8 @@ function eventResource(
       }
     })
 
-    const marketDisplayPrice = resolveMarketDisplayPrice(normalizedOutcomes)
+    const marketDisplayPrice =
+      getMarketSettlementPayouts(market)?.get(OUTCOME_INDEX.YES) ?? resolveMarketDisplayPrice(normalizedOutcomes)
     const probability = marketDisplayPrice * 100
     const normalizedCurrentVolume24h = Number(market.volume_24h || 0)
     const normalizedTotalVolume = Number(market.volume || 0)
@@ -1242,9 +1245,11 @@ async function buildEventResource(
   locale: SupportedLocale = DEFAULT_LOCALE,
   scope?: 'page',
 ): Promise<Event> {
-  const outcomeTokenIds = (eventResult.markets ?? []).flatMap((market: any) =>
-    (market.condition?.outcomes ?? []).map((outcome: any) => outcome.token_id).filter(Boolean),
-  )
+  const outcomeTokenIds = (eventResult.markets ?? [])
+    .filter(needsLiveMarketPrices)
+    .flatMap((market: any) =>
+      (market.condition?.outcomes ?? []).map((outcome: any) => outcome.token_id).filter(Boolean),
+    )
 
   const tagIds = Array.from(
     new Set(
@@ -1846,9 +1851,9 @@ async function hydrateEventListResults({
   const tokensForPricing = skipLivePricing
     ? []
     : eventsData.flatMap((event) =>
-        (event.markets ?? []).flatMap((market) =>
-          (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean),
-        ),
+        (event.markets ?? [])
+          .filter(needsLiveMarketPrices)
+          .flatMap((market) => (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean)),
       )
   const tagIds = Array.from(
     new Set(
@@ -1920,18 +1925,99 @@ async function hydrateEventListResults({
     })
 }
 
-async function getCachedSeriesEventsBySeriesSlug(seriesSlug: string): Promise<EventSeriesEntry[]> {
+type SeriesEventSelection =
+  | { mode: 'navigation'; currentSlug: string }
+  | { mode: 'redirect'; now: number }
+  | { mode: 'next'; currentSlug: string; minimumEnd: number }
+
+async function getCachedSeriesEventsBySeriesSlug(
+  seriesSlug: string,
+  selection?: SeriesEventSelection,
+): Promise<EventSeriesEntry[]> {
   'use cache'
   cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
   cacheTag(cacheTags.seriesEvents(seriesSlug), cacheTags.seriesEventsVisibility, cacheTags.sportsMenuStructure)
+  return loadSeriesEventsBySeriesSlug(seriesSlug, selection)
+}
 
+async function loadSeriesEventsBySeriesSlug(
+  seriesSlug: string,
+  selection?: SeriesEventSelection,
+): Promise<EventSeriesEntry[]> {
   const normalizedSeriesSlug = seriesSlug.trim()
 
   if (!normalizedSeriesSlug) {
     return []
   }
 
-  const rows = await db
+  const baseWhere = and(
+    eq(events.series_slug, normalizedSeriesSlug),
+    eq(events.is_hidden, false),
+    inArray(events.status, ['active', 'resolved', 'archived']),
+    buildPublicEventListVisibilityCondition(events.id),
+  )
+  const effectiveResolved = sql`(${events.status} = 'resolved' OR (
+    EXISTS (SELECT 1 FROM ${markets} WHERE ${markets.event_id} = ${events.id})
+    AND NOT EXISTS (SELECT 1 FROM ${markets} WHERE ${markets.event_id} = ${events.id} AND ${markets.is_resolved} IS NOT TRUE)
+  ))`
+  const past = sql`(${effectiveResolved} OR ${events.status} = 'archived' OR ${events.resolved_at} IS NOT NULL)`
+  const timestamp = sql`COALESCE(${events.end_date}, ${events.resolved_at}, ${events.created_at})`
+  let selectionWhere: SQL | undefined
+  let order = [desc(events.end_date), desc(events.created_at)]
+  let limit: number | undefined
+
+  if (selection?.mode === 'navigation') {
+    const recent = db
+      .select({ id: events.id })
+      .from(events)
+      .where(and(baseWhere, past))
+      .orderBy(desc(timestamp), ...order)
+      .limit(5)
+    const recentWinners = db
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          baseWhere,
+          past,
+          ne(events.slug, selection.currentSlug),
+          sql`EXISTS (SELECT 1 FROM ${markets} INNER JOIN ${outcomes}
+        ON ${outcomes.condition_id} = ${markets.condition_id}
+        WHERE ${markets.event_id} = ${events.id} AND ${outcomes.is_winning_outcome} = true
+        AND (LOWER(${outcomes.outcome_text}) LIKE '%up%' OR LOWER(${outcomes.outcome_text}) LIKE '%down%'))`,
+        ),
+      )
+      .orderBy(desc(timestamp), ...order)
+      .limit(5)
+    selectionWhere = or(
+      sql`NOT ${past}`,
+      eq(events.slug, selection.currentSlug),
+      inArray(events.id, recent),
+      inArray(events.id, recentWinners),
+    )
+  } else if (selection?.mode === 'redirect') {
+    const now = new Date(selection.now).toISOString()
+    order = [
+      asc(
+        sql`CASE WHEN NOT ${effectiveResolved} AND ${timestamp} > ${now}::timestamptz THEN 0 WHEN NOT ${effectiveResolved} THEN 1 ELSE 2 END`,
+      ),
+      asc(sql`CASE WHEN NOT ${effectiveResolved} AND ${timestamp} > ${now}::timestamptz THEN ${timestamp} END`),
+      desc(timestamp),
+      ...order,
+    ]
+    limit = 1
+  } else if (selection?.mode === 'next') {
+    selectionWhere = and(
+      eq(events.status, 'active'),
+      sql`NOT ${effectiveResolved}`,
+      ne(events.slug, selection.currentSlug),
+      sql`${events.end_date} > ${new Date(selection.minimumEnd).toISOString()}::timestamptz`,
+    )
+    order = [asc(events.end_date), desc(events.created_at)]
+    limit = 1
+  }
+
+  const query = db
     .select({
       id: events.id,
       slug: events.slug,
@@ -1947,15 +2033,9 @@ async function getCachedSeriesEventsBySeriesSlug(seriesSlug: string): Promise<Ev
     })
     .from(events)
     .leftJoin(event_sports, eq(event_sports.event_id, events.id))
-    .where(
-      and(
-        eq(events.series_slug, normalizedSeriesSlug),
-        eq(events.is_hidden, false),
-        inArray(events.status, ['active', 'resolved', 'archived']),
-        buildPublicEventListVisibilityCondition(events.id),
-      ),
-    )
-    .orderBy(desc(events.end_date), desc(events.created_at))
+    .where(and(baseWhere, selectionWhere))
+    .orderBy(...order)
+  const rows = await (limit === undefined ? query : query.limit(limit))
 
   const hasSportsSlugInputs = rows.some(
     (row) =>
@@ -4447,9 +4527,9 @@ export const EventRepository = {
       const hydratedGroupedEventsData = hydrateGroupedSportsAuxiliaryEventContexts(groupedEventsData)
 
       const tokensForPricing = hydratedGroupedEventsData.flatMap((event) =>
-        (event.markets ?? []).flatMap((market) =>
-          (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean),
-        ),
+        (event.markets ?? [])
+          .filter(needsLiveMarketPrices)
+          .flatMap((market) => (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean)),
       )
       const tagIds = Array.from(
         new Set(
@@ -4512,9 +4592,15 @@ export const EventRepository = {
     })
   },
 
-  async getSeriesEventsBySeriesSlug(seriesSlug: string): Promise<QueryResult<EventSeriesEntry[]>> {
+  async getSeriesEventsBySeriesSlug(
+    seriesSlug: string,
+    selection?: SeriesEventSelection,
+  ): Promise<QueryResult<EventSeriesEntry[]>> {
     return runQuery(async () => ({
-      data: await getCachedSeriesEventsBySeriesSlug(seriesSlug.trim()),
+      data:
+        selection?.mode === 'redirect'
+          ? await loadSeriesEventsBySeriesSlug(seriesSlug.trim(), selection)
+          : await getCachedSeriesEventsBySeriesSlug(seriesSlug.trim(), selection),
       error: null,
     }))
   },
