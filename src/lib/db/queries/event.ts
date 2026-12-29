@@ -4234,7 +4234,14 @@ export const EventRepository = {
                   metadata: (table) =>
                     sql<
                       string | null
-                    >`CASE WHEN ${table.is_resolved} AND ${table.metadata} IS JSON OBJECT AND pg_input_is_valid(${table.metadata}, 'jsonb') THEN (${table.metadata}::jsonb - ARRAY['event','sports','outcomes'])::text ELSE ${table.metadata} END`,
+                    >`CASE WHEN ${table.is_resolved} AND ${table.metadata} IS JSON OBJECT AND pg_input_is_valid(${table.metadata}, 'jsonb') THEN (
+                      ${table.metadata}::jsonb - 'outcomes'
+                      - CASE WHEN COALESCE((${table.metadata}::jsonb -> 'event') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
+                        THEN ARRAY[]::text[] ELSE ARRAY['event'] END
+                      - CASE WHEN COALESCE((${table.metadata}::jsonb #> '{sports,market}') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
+                        OR COALESCE((${table.metadata}::jsonb #> '{sports,event}') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
+                        THEN ARRAY[]::text[] ELSE ARRAY['sports'] END
+                    )::text ELSE ${table.metadata} END`,
                 },
               }),
               with: {

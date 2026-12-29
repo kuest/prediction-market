@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import { createHash } from 'node:crypto'
 
-import { event_live_chart_configs } from '@/lib/db/schema/events/tables'
+import { event_live_chart_configs, markets } from '@/lib/db/schema/events/tables'
 import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import { buildSportsSlugResolver } from '@/lib/sports-slug-mapping'
 
@@ -279,6 +280,14 @@ describe('event repository first-load queries', () => {
     expect(result.error).toBeNull()
     expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.columns).toEqual({ metadata: false })
     expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata).toBeFunction()
+    const projection = new PgDialect().sqlToQuery(
+      mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata(markets),
+    )
+    expect(projection.sql).toContain("-> 'event'")
+    expect(projection.sql).toContain("#> '{sports,market}'")
+    expect(projection.sql).toContain("#> '{sports,event}'")
+    expect(projection.sql).toContain("ARRAY['acceptingOrders','accepting_orders','archived']")
+
     expect(mocks.select).toHaveBeenCalledTimes(2)
     expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('additional_context_source_hash')
     expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('rules_source_hash')
