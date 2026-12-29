@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { sessions, users } from '@/lib/db/schema/auth/tables'
+import { accounts, sessions, users, verifications, wallets } from '@/lib/db/schema/auth/tables'
 import { settings } from '@/lib/db/schema/settings/tables'
 import { toOptionalIsoString, toRequiredIsoString } from '@/lib/db/utils/timestamp'
 
@@ -13,6 +13,14 @@ describe('database timestamp normalization', () => {
       sessions.created_at,
       sessions.updated_at,
       sessions.expires_at,
+      accounts.access_token_expires_at,
+      accounts.refresh_token_expires_at,
+      accounts.created_at,
+      accounts.updated_at,
+      verifications.expires_at,
+      verifications.created_at,
+      verifications.updated_at,
+      wallets.created_at,
       settings.created_at,
       settings.updated_at,
     ]) {

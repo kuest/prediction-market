@@ -53,7 +53,7 @@ async function CachedEventPageContent({ slug }: { slug: string }) {
   // Avoid a route lookup waterfall; missing events stop before external price hydration.
   const track = createEventPageReadTracker()
   const [eventPageData, runtimeTheme] = await Promise.all([
-    track('event-content', () => loadEventPagePublicContentData(slug, locale)),
+    loadEventPagePublicContentData(slug, locale),
     track('runtime-theme', loadRuntimeThemeState),
     track('event-route', () => getEventRouteBySlug(slug)).then(function validateEventRoute(eventRoute) {
       if (!eventRoute) {

@@ -82,12 +82,12 @@ export const accounts = pgTable('accounts', {
   access_token: text(),
   refresh_token: text(),
   id_token: text(),
-  access_token_expires_at: timestamp(),
-  refresh_token_expires_at: timestamp(),
+  access_token_expires_at: timestamp({ withTimezone: true }),
+  refresh_token_expires_at: timestamp({ withTimezone: true }),
   scope: text(),
   password: text(),
-  created_at: timestamp().defaultNow().notNull(),
-  updated_at: timestamp()
+  created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp({ withTimezone: true })
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
 })
@@ -96,9 +96,9 @@ export const verifications = pgTable('verifications', {
   id: text().primaryKey(),
   identifier: text().notNull(),
   value: text('value').notNull(),
-  expires_at: timestamp().notNull(),
-  created_at: timestamp().defaultNow().notNull(),
-  updated_at: timestamp()
+  expires_at: timestamp({ withTimezone: true }).notNull(),
+  created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp({ withTimezone: true })
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
@@ -112,7 +112,7 @@ export const wallets = pgTable('wallets', {
   address: text().notNull(),
   chain_id: integer().notNull(),
   is_primary: boolean().default(false),
-  created_at: timestamp().notNull(),
+  created_at: timestamp({ withTimezone: true }).notNull(),
 })
 
 export const two_factors = pgTable('two_factors', {

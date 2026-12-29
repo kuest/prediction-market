@@ -16,12 +16,19 @@ describe('community profile responses', () => {
   it.each([204, 404])('returns null for confirmed absence (%i)', async (status) => {
     expect(await readProfile(new Response(null, { status }))).toBeNull()
   })
-  it.each(['', '  ', '<html>Bad gateway</html>', '[]', '{"username":42}'])(
-    'treats invalid successful responses as unavailable: %s',
-    async (body) => {
-      await expect(readProfile(new Response(body))).rejects.toThrow('community profile response')
-    },
-  )
+  it.each([
+    '',
+    '  ',
+    '<html>Bad gateway</html>',
+    '[]',
+    '{"username":42}',
+    '{}',
+    '{"unrelated":true}',
+    '{"username":"  "}',
+    '{"avatar_url":"https://example.com/avatar.png"}',
+  ])('treats invalid successful responses as unavailable: %s', async (body) => {
+    await expect(readProfile(new Response(body))).rejects.toThrow('community profile response')
+  })
   it('preserves a valid profile', async () => {
     const profile = { username: 'example', deposit_wallet_address: '0xabc', avatar_url: null }
     expect(await readProfile(Response.json(profile))).toEqual(profile)

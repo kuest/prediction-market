@@ -81,6 +81,14 @@ async function fetchCommunityProfile(url: URL, signal?: AbortSignal) {
       throw new Error('Invalid community profile response.')
     }
   }
+  if (
+    !['id', 'address', 'username', 'deposit_wallet_address'].some((field) => {
+      const value = fields[field]
+      return typeof value === 'string' && value.trim().length > 0
+    })
+  ) {
+    throw new Error('Invalid community profile response.')
+  }
   return profile as CommunityProfile
 }
 

@@ -70,7 +70,7 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
   }
 
   const [eventPageData, runtimeTheme] = await Promise.all([
-    track('event-content', () => loadEventPagePublicContentData(slug, locale)),
+    loadEventPagePublicContentData(slug, locale),
     track('runtime-theme', loadRuntimeThemeState),
   ])
 
