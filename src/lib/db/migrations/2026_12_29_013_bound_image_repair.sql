@@ -11,7 +11,7 @@ UPDATE public.markets SET icon_repair_at = now()
 WHERE (icon_url IS NULL OR icon_url = '') AND is_active AND NOT is_resolved;
 
 UPDATE public.events SET icon_repair_at = now()
-WHERE status IN ('active', 'draft') AND creator IS NOT NULL;
+WHERE (icon_url IS NULL OR icon_url = '') AND status IN ('active', 'draft') AND creator IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_markets_missing_icon_repair
     ON public.markets (icon_repair_at, condition_id)
