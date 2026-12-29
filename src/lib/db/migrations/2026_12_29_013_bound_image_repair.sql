@@ -1,19 +1,25 @@
 ALTER TABLE public.markets
-    ADD COLUMN IF NOT EXISTS icon_repair_at timestamptz DEFAULT now(),
+    ADD COLUMN IF NOT EXISTS icon_repair_at timestamptz,
     ADD COLUMN IF NOT EXISTS icon_repair_attempts integer NOT NULL DEFAULT 0;
 
 ALTER TABLE public.events
-    ADD COLUMN IF NOT EXISTS icon_repair_at timestamptz DEFAULT now(),
+    ADD COLUMN IF NOT EXISTS icon_repair_at timestamptz,
     ADD COLUMN IF NOT EXISTS icon_repair_attempts integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS icon_repair_reference text;
 
+UPDATE public.markets SET icon_repair_at = now()
+WHERE (icon_url IS NULL OR icon_url = '') AND is_active AND NOT is_resolved;
+
+UPDATE public.events SET icon_repair_at = now()
+WHERE status IN ('active', 'draft') AND creator IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_markets_missing_icon_repair
     ON public.markets (icon_repair_at, condition_id)
-    WHERE (icon_url IS NULL OR icon_url = '') AND is_active AND NOT is_resolved AND icon_repair_at IS NOT NULL;
+    WHERE is_active AND NOT is_resolved AND icon_repair_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_events_missing_icon_repair
     ON public.events (icon_repair_at, id)
-    WHERE (icon_url IS NULL OR icon_url = '') AND status IN ('active', 'draft')
+    WHERE status IN ('active', 'draft')
         AND creator IS NOT NULL AND icon_repair_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_markets_event_icon_source

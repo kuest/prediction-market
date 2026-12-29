@@ -186,19 +186,20 @@ describe('sync events route', () => {
     })
   })
 
-  it('only downloads an existing market icon when its source reference changes', async () => {
-    const { shouldDownloadMarketIcon } = await import('@/app/api/sync/events/route')
+  it('queues changed market icon references even when an old icon remains, without resetting unchanged backoff', async () => {
+    const { resolveMarketIconRepairSchedule } = await import('@/app/api/sync/events/route')
     const existingReference = 'A'.repeat(43)
-    const existingMarket = {
-      icon_url: '/storage/markets/icons/example.png',
-      metadata: JSON.stringify({ icon: existingReference }),
-    }
-
-    expect(shouldDownloadMarketIcon(undefined, existingReference)).toBe(true)
-    expect(shouldDownloadMarketIcon(existingMarket, existingReference)).toBe(false)
-    expect(shouldDownloadMarketIcon(existingMarket, 'B'.repeat(42) + 'A')).toBe(true)
-    expect(shouldDownloadMarketIcon({ ...existingMarket, icon_url: null }, 'B'.repeat(42) + 'A')).toBe(false)
-    expect(shouldDownloadMarketIcon(existingMarket, null)).toBe(false)
+    const changedReference = 'B'.repeat(43)
+    const existingMarket = { icon_url: 'old.png', metadata: JSON.stringify({ icon: existingReference }) }
+    const now = Date.parse('2026-12-29T00:00:00Z')
+    const scheduled = { icon_repair_at: new Date(now), icon_repair_attempts: 0 }
+    expect(resolveMarketIconRepairSchedule(existingMarket, changedReference, null, now)).toEqual(scheduled)
+    expect(resolveMarketIconRepairSchedule(existingMarket, existingReference, null, now)).toEqual({})
+    expect(resolveMarketIconRepairSchedule(undefined, changedReference, null, now)).toEqual(scheduled)
+    expect(resolveMarketIconRepairSchedule(undefined, changedReference, 'new.png', now)).toEqual({
+      icon_repair_at: null,
+      icon_repair_attempts: 0,
+    })
   })
 
   it('uses one canonical storage path for the same immutable asset reference', async () => {
@@ -878,7 +879,7 @@ describe('sync events route', () => {
     const ownerAsset = 'A'.repeat(43)
     const foreignAsset = 'B'.repeat(43)
     const updates: unknown[] = []
-    const ownerEvent = { id: 'owned-event', slug: 'same-slug', creator }
+    const ownerEvent = { id: 'owned-event', slug: 'same-slug', creator, previousIconUrl: 'old-event.png' }
     stubEnv('SUPABASE_URL', 'https://storage.example')
     stubEnv('SUPABASE_SECRET_KEY', 'fixture-only')
     mocks.isCronAuthorized.mockReturnValue(true)
@@ -902,7 +903,15 @@ describe('sync events route', () => {
         ]
       } else if ('condition_id' in fields && 'reference' in fields) {
         expect(Object.keys(fields)).not.toContain('metadata')
-        rows = [{ condition_id: 'invalid-asset', event_id: 'owned-event', attempts: 0, reference: 'invalid-url' }]
+        rows = [
+          {
+            condition_id: 'invalid-asset',
+            event_id: 'owned-event',
+            attempts: 0,
+            reference: 'invalid-url',
+            previousIconUrl: 'old-market.png',
+          },
+        ]
       }
       function where() {
         return Object.assign(Promise.resolve(rows), {

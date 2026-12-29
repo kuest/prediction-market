@@ -757,7 +757,10 @@ async function syncMarkets(
     eventsNeedingTranslation.size > 0 &&
     Date.now() - requestStartedAt < SYNC_HARD_DEADLINE_MS - TRANSLATION_TRIGGER_RESERVE_MS
   ) {
-    await triggerTranslationEnqueue([...eventsNeedingTranslation])
+    await triggerTranslationEnqueue(
+      [...eventsNeedingTranslation],
+      requestStartedAt + SYNC_HARD_DEADLINE_MS - SYNC_FINALIZATION_RESERVE_MS,
+    )
   }
 
   return {
@@ -1466,26 +1469,6 @@ async function processEvent(
     let translationSourceChanged = false
     let listAffectingChange = false
 
-    const incomingEventIconReference = normalizeAssetReference(eventData.icon)
-    const incomingEventStableIconReference = resolveStableAssetReference(eventData.icon)
-    const incomingEventIconPath = incomingEventIconReference
-      ? buildEventIconStoragePath(incomingEventIconReference, creatorAddress, eventSlug)
-      : null
-    if (
-      existingEvent.icon_url &&
-      incomingEventIconReference &&
-      incomingEventStableIconReference &&
-      incomingEventIconPath &&
-      existingEvent.icon_url !== incomingEventIconPath
-    ) {
-      const storedIconPath = await downloadAndSaveImage(incomingEventIconReference, incomingEventIconPath)
-      if (storedIconPath && storedIconPath !== existingEvent.icon_url) {
-        updatePayload.icon_url = storedIconPath
-        eventChanged = true
-        listAffectingChange = true
-      }
-    }
-
     if (existingEvent.enable_neg_risk !== enableNegRiskFlag) {
       updatePayload.enable_neg_risk = enableNegRiskFlag
       eventChanged = true
@@ -1780,18 +1763,7 @@ async function processMarketData(
   const existingUpdatedAtMs = existingMarket?.updated_at ? new Date(existingMarket.updated_at).getTime() : Number.NaN
   const marketIconReference = normalizeAssetReference(metadata.icon)
   const marketIconPath = marketIconReference ? buildMarketIconStoragePath(marketIconReference, market.id) : null
-  const shouldUseCanonicalMarketIcon = Boolean(
-    marketIconReference &&
-    marketIconPath &&
-    existingMarket?.icon_url &&
-    resolveStableAssetReference(marketIconReference) &&
-    existingMarket.icon_url !== marketIconPath,
-  )
-  const shouldSyncMarketIcon = Boolean(
-    marketIconReference &&
-    marketIconPath &&
-    (shouldDownloadMarketIcon(existingMarket, marketIconReference) || shouldUseCanonicalMarketIcon),
-  )
+  const shouldSyncMarketIcon = Boolean(!existingMarket && marketIconReference && marketIconPath)
   const marketClarifications = resolveMarketClarificationsUpdate(metadata, existingMarket?.metadata)
   const storedMetadata = { ...metadata }
   delete storedMetadata.mirror_condition_id
@@ -1972,12 +1944,7 @@ async function processMarketData(
     updated_at: new Date(timestamps.updatedAtIso),
   }
 
-  const previousIconReference = normalizeRepairReference(parseStoredMarketMetadata(existingMarket?.metadata)?.icon)
-  const incomingIconReference = normalizeRepairReference(metadata.icon)
-  if (!existingMarket || previousIconReference !== incomingIconReference || iconUrl) {
-    marketData.icon_repair_at = !marketData.icon_url && incomingIconReference ? new Date() : null
-    marketData.icon_repair_attempts = 0
-  }
+  Object.assign(marketData, resolveMarketIconRepairSchedule(existingMarket, metadata.icon, iconUrl))
   const incomingEventIcon = normalizeRepairReference(metadata.event?.icon)
   const previousEventIcon = resolveStoredEventIconReference(existingMarket?.metadata)
 
@@ -2014,7 +1981,6 @@ async function processMarketData(
             and(
               eq(eventsTable.id, eventId),
               sql`lower(${eventsTable.creator}) = ${market.creator.toLowerCase()}`,
-              or(isNull(eventsTable.icon_url), eq(eventsTable.icon_url, '')),
               sql`${eventsTable.icon_repair_reference} IS DISTINCT FROM ${incomingEventIcon}`,
             ),
           )
@@ -2252,12 +2218,12 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         condition_id: marketsTable.condition_id,
         event_id: marketsTable.event_id,
         attempts: marketsTable.icon_repair_attempts,
+        previousIconUrl: marketsTable.icon_url,
         reference: marketReference,
       })
       .from(marketsTable)
       .where(
         and(
-          or(isNull(marketsTable.icon_url), eq(marketsTable.icon_url, '')),
           eq(marketsTable.is_active, true),
           eq(marketsTable.is_resolved, false),
           lte(marketsTable.icon_repair_at, new Date()),
@@ -2284,7 +2250,9 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         .where(
           and(
             eq(marketsTable.condition_id, row.condition_id),
-            or(isNull(marketsTable.icon_url), eq(marketsTable.icon_url, '')),
+            sql`${marketsTable.icon_url} IS NOT DISTINCT FROM ${row.previousIconUrl ?? null}`,
+            eq(marketsTable.is_active, true),
+            eq(marketsTable.is_resolved, false),
             eq(marketsTable.icon_repair_attempts, row.attempts),
             sql`${marketReference} IS NOT DISTINCT FROM ${row.reference}`,
           ),
@@ -2304,6 +2272,7 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
           creator: eventsTable.creator,
           attempts: eventsTable.icon_repair_attempts,
           queuedReference: eventsTable.icon_repair_reference,
+          previousIconUrl: eventsTable.icon_url,
           reference: sql<string | null>`(
             SELECT public.market_icon_reference(m.metadata::text, true)
             FROM ${marketsTable} AS m
@@ -2319,7 +2288,6 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         .from(eventsTable)
         .where(
           and(
-            or(isNull(eventsTable.icon_url), eq(eventsTable.icon_url, '')),
             inArray(eventsTable.status, ['active', 'draft']),
             isNotNull(eventsTable.creator),
             lte(eventsTable.icon_repair_at, new Date()),
@@ -2350,7 +2318,8 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
             and(
               eq(eventsTable.id, row.id),
               eq(eventsTable.creator, row.creator),
-              or(isNull(eventsTable.icon_url), eq(eventsTable.icon_url, '')),
+              sql`${eventsTable.icon_url} IS NOT DISTINCT FROM ${row.previousIconUrl ?? null}`,
+              inArray(eventsTable.status, ['active', 'draft']),
               eq(eventsTable.icon_repair_attempts, row.attempts),
               sql`${eventsTable.icon_repair_reference} IS NOT DISTINCT FROM ${row.queuedReference}`,
             ),
@@ -2910,25 +2879,18 @@ export function hasPolymarketOutcomeTokenMappingChanged(
   return Array.from(indexes).some((index) => (incomingTokenIds[index] ?? null) !== (existingByIndex.get(index) ?? null))
 }
 
-export function shouldDownloadMarketIcon(
-  existingMarket: { icon_url: string | null; metadata: unknown } | undefined,
-  incomingIconReference: unknown,
-): boolean {
-  const normalizedIncomingReference = normalizeAssetReference(incomingIconReference)
-  if (!normalizedIncomingReference) {
-    return false
+export function resolveMarketIconRepairSchedule(
+  existingMarket: { metadata: unknown } | undefined,
+  incomingReference: unknown,
+  storedIcon: string | null,
+  now = Date.now(),
+) {
+  const previousReference = normalizeRepairReference(parseStoredMarketMetadata(existingMarket?.metadata)?.icon)
+  const reference = normalizeRepairReference(incomingReference)
+  if (!existingMarket || previousReference !== reference || storedIcon) {
+    return { icon_repair_at: !storedIcon && reference ? new Date(now) : null, icon_repair_attempts: 0 }
   }
-
-  if (!existingMarket) {
-    return true
-  }
-
-  if (!normalizeStringField(existingMarket.icon_url)) {
-    return false
-  }
-
-  const storedIconReference = normalizeAssetReference(parseStoredMarketMetadata(existingMarket.metadata)?.icon)
-  return storedIconReference !== normalizedIncomingReference
+  return {}
 }
 
 function normalizeIncomingTags(tagNames: any[] | null | undefined) {
@@ -3637,13 +3599,15 @@ export function buildCanonicalIconStoragePath(assetReference: unknown, fallbackS
 
 export function buildEventIconStoragePath(reference: unknown, creator: string, slug: string) {
   const key = createHash('sha256')
-    .update(JSON.stringify([creator.toLowerCase(), slug]))
+    .update(JSON.stringify([creator.toLowerCase(), slug, normalizeAssetReference(reference)]))
     .digest('hex')
   return buildCanonicalIconStoragePath(reference, `events/icons/${key}`)
 }
 
 export function buildMarketIconStoragePath(reference: unknown, conditionId: string) {
-  const key = createHash('sha256').update(conditionId.toLowerCase()).digest('hex')
+  const key = createHash('sha256')
+    .update(JSON.stringify([conditionId.toLowerCase(), normalizeAssetReference(reference)]))
+    .digest('hex')
   return buildCanonicalIconStoragePath(reference, `markets/icons/${key}`)
 }
 
