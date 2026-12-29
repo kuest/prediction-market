@@ -955,6 +955,16 @@ async function processMarket(
   const existingEvent = await loadExistingEventBySlug(eventSlug).catch((error) => {
     throw new RetryableMarketSyncError(`Failed to load event ${eventSlug}.`, error)
   })
+  let recoveredLegacyOwner = false
+  if (existingEvent && !existingEvent.creator) {
+    const recovered = await recoverLegacyEventCreator(existingEvent.id, market.creator).catch((error) => {
+      throw new RetryableMarketSyncError(`Failed to recover event creator for ${eventSlug}.`, error)
+    })
+    if (recovered) {
+      existingEvent.creator = recovered
+      recoveredLegacyOwner = true
+    }
+  }
   if (existingEvent && existingEvent.creator?.toLowerCase() !== market.creator.toLowerCase()) {
     throw new Error(`Event slug ${eventSlug} belongs to a different or unknown creator.`)
   }
@@ -986,7 +996,11 @@ async function processMarket(
       existingMarket,
     )
     const changed =
-      conditionChanged || eventResult.eventChanged || marketResult.marketChanged || marketResult.listAffectingChange
+      recoveredLegacyOwner ||
+      conditionChanged ||
+      eventResult.eventChanged ||
+      marketResult.marketChanged ||
+      marketResult.listAffectingChange
 
     return {
       eventIdsForStatusUpdate: Array.from(affectedEventIds),
@@ -1199,6 +1213,34 @@ function resolveEventStartTimestamp(sportsEventData: any, sportsMarketData: any)
     normalizeTimestamp(sportsMarketData?.game_start_time) ??
     normalizeTimestamp(sportsMarketData?.start_time)
   )
+}
+
+async function recoverLegacyEventCreator(eventId: string, creator: string) {
+  const owner = creator.toLowerCase()
+  if (!/^0x[0-9a-f]{40}$/.test(owner)) {
+    return null
+  }
+  const rows = await db
+    .update(eventsTable)
+    .set({ creator: owner })
+    .where(
+      and(
+        eq(eventsTable.id, eventId),
+        isNull(eventsTable.creator),
+        sql`EXISTS (
+        SELECT 1 FROM ${marketsTable} AS m
+        INNER JOIN ${conditionsTable} AS c ON c.id = m.condition_id
+        WHERE m.event_id = ${eventsTable.id} AND lower(c.creator) = ${owner}
+      )`,
+        sql`NOT EXISTS (
+        SELECT 1 FROM ${marketsTable} AS m
+        LEFT JOIN ${conditionsTable} AS c ON c.id = m.condition_id
+        WHERE m.event_id = ${eventsTable.id} AND lower(c.creator) IS DISTINCT FROM ${owner}
+      )`,
+      ),
+    )
+    .returning({ creator: eventsTable.creator })
+  return rows[0]?.creator ?? null
 }
 
 async function loadExistingEventBySlug(eventSlug: string) {

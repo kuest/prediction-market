@@ -484,6 +484,7 @@ describe('sync events route', () => {
     'malformed',
     'creator-mismatch',
     'creator-unknown',
+    'creator-recovered',
     'creator-case',
     'creator-race',
   ])('invalidates a resolved event for changed data or a partial failure (%s)', async (change) => {
@@ -615,7 +616,7 @@ describe('sync events route', () => {
                 creator:
                   change === 'creator-mismatch'
                     ? '0x2222222222222222222222222222222222222222'
-                    : change === 'creator-unknown'
+                    : change === 'creator-unknown' || change === 'creator-recovered'
                       ? null
                       : change === 'creator-case'
                         ? creator.toUpperCase()
@@ -672,17 +673,33 @@ describe('sync events route', () => {
         }),
       }
     })
-    mocks.update.mockImplementation(() =>
-      makeUpdateChain([{ id: 'sync-row' }], (payload) => {
-        updates.push(payload)
-        if ('cursor_id' in (payload as Record<string, unknown>)) {
-          operations.push(String((payload as Record<string, unknown>).cursor_id))
+    mocks.update.mockImplementation((table) => ({
+      set: (payload: Record<string, unknown>) => {
+        if (getTableName(table) === 'events' && 'creator' in payload) {
+          updates.push(payload)
+          return {
+            where: (where: SQL) => {
+              const query = new PgDialect().sqlToQuery(where)
+              expect(query.sql).toContain('EXISTS')
+              expect(query.sql).toContain('NOT EXISTS')
+              expect(query.sql).toContain('IS DISTINCT FROM')
+              expect(query.sql).toContain('lower(c.creator)')
+              expect(query.params).toContain(creator)
+              return { returning: async () => (change === 'creator-recovered' ? [{ creator }] : []) }
+            },
+          }
         }
-        if (change === 'hidden-failure' && 'is_hidden' in (payload as Record<string, unknown>)) {
-          throw new Error('Failed to synchronize archive visibility')
-        }
-      }),
-    )
+        return makeUpdateChain([{ id: 'sync-row' }], (payload) => {
+          updates.push(payload)
+          if ('cursor_id' in (payload as Record<string, unknown>)) {
+            operations.push(String((payload as Record<string, unknown>).cursor_id))
+          }
+          if (change === 'hidden-failure' && 'is_hidden' in (payload as Record<string, unknown>)) {
+            throw new Error('Failed to synchronize archive visibility')
+          }
+        }).set(payload)
+      },
+    }))
     mocks.insert.mockImplementation((table) => {
       if (ownerRace && getTableName(table) === 'events') {
         throw new Error('Duplicate event slug')
