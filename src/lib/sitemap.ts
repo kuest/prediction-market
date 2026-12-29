@@ -131,17 +131,18 @@ async function getSitemapSettings() {
 
 async function getSitemapSnapshot() {
   const settings = await getSitemapSettings()
-  const [categoryEntries, predictionChunks, eventChunks] = await Promise.all([
+  const [categoryEntries, predictionChunks, activeEvents, closedEvents] = await Promise.all([
     getCategorySitemapEntries(),
     getPredictionSitemapChunks(settings.options, settings.refreshAt),
-    getEventSitemapChunks(settings.options, settings.refreshAt, 'all'),
+    getEventSitemapChunks(settings.options, settings.refreshAt, 'active'),
+    getEventSitemapChunks(settings.options, settings.refreshAt, 'closed'),
   ])
   return {
     ...settings,
     categoryEntries,
     docsEntries: getDocsSitemapEntries(settings.lastModified),
     predictionChunks,
-    eventChunks,
+    eventChunks: { active: activeEvents.active, closedByMonth: closedEvents.closedByMonth },
   }
 }
 
@@ -419,7 +420,7 @@ async function getPredictionSitemapChunks(
 async function getEventSitemapChunks(
   options: SitemapRenderOptions,
   refreshAt: number,
-  scope: 'all' | 'active' | 'closed',
+  scope: 'active' | 'closed',
 ): Promise<EventSitemapChunks> {
   'use cache'
   cacheLife(getSitemapCacheLife(refreshAt))
@@ -464,19 +465,16 @@ async function getEventSitemapChunks(
         sports_series_slug: event_sports.sports_series_slug,
         sports_event_slug: event_sports.sports_event_slug,
         sports_tags: event_sports.sports_tags,
-        has_unresolved_markets: hasUnresolvedMarkets,
+        has_unresolved_markets: scope === 'active' ? sql<boolean>`true` : sql<boolean>`false`,
       })
       .from(events)
       .leftJoin(event_sports, eq(event_sports.event_id, events.id))
       .where(
         and(
-          inArray(events.status, ['active', 'resolved', 'archived']),
-          eq(events.is_hidden, false),
           scope === 'active'
             ? and(eq(events.status, 'active'), hasUnresolvedMarkets)
-            : scope === 'closed'
-              ? sql`(${events.status} IN ('resolved', 'archived') OR (${events.status} = 'active' AND NOT ${hasUnresolvedMarkets}))`
-              : undefined,
+            : sql`(${events.status} IN ('resolved', 'archived') OR (${events.status} = 'active' AND NOT ${hasUnresolvedMarkets}))`,
+          eq(events.is_hidden, false),
           hasAnyMarkets,
           buildPublicEventListVisibilityCondition(events.id),
         ),

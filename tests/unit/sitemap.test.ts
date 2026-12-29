@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
+import { sql } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import * as actualNextCache from 'next/cache'
 import * as actualNextServer from 'next/server'
 
@@ -249,12 +251,21 @@ describe('generated sitemap index', () => {
         updated_at: now,
       })),
     ]
+    const eventPredicates: string[] = []
+    const dialect = new PgDialect()
     mocks.select.mockImplementation((columns?: Record<string, unknown>) => {
       const query = {
         from: () => query,
         leftJoin: () => query,
         innerJoin: () => query,
-        where: () => query,
+        where: (predicate: Parameters<PgDialect['sqlToQuery']>[0]) => {
+          if (columns?.slug) {
+            const built = dialect.sqlToQuery(predicate)
+            eventPredicates.push(JSON.stringify(built))
+          }
+          return query
+        },
+        getSQL: () => sql`SELECT 1`,
         orderBy: async () => (columns?.event_slug ? predictionRows : eventRows),
       }
       return query
@@ -280,7 +291,11 @@ describe('generated sitemap index', () => {
       expectedIds.map((id) => `https://markets.example/sitemaps/${id}.xml`),
     )
 
-    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(4)
+    expect(eventPredicates).toHaveLength(2)
+    const indexPredicates = [...eventPredicates]
+    expect(indexPredicates[0]).not.toBe(indexPredicates[1])
+    eventPredicates.length = 0
+    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(5)
 
     const children = await Promise.all(
       expectedIds.slice(3).map(async (id) => {
@@ -295,6 +310,8 @@ describe('generated sitemap index', () => {
       }),
     )
     expect(children.every((entries) => entries.length > 0 && entries.length <= 6000)).toBe(true)
+    // Child routes use exactly the two index query scopes, not a third full-history snapshot.
+    expect(new Set(eventPredicates)).toEqual(new Set(indexPredicates))
     expect(mocks.cacheLife).toHaveBeenCalledWith({ stale: 0, revalidate: 960, expire: 1020 })
     expect(mocks.cacheTag).toHaveBeenCalledWith('sitemap')
     for (const offset of [0, 2, 4]) {
