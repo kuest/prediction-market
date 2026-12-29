@@ -267,7 +267,11 @@ describe('event repository first-load queries', () => {
       created_at: createdAt,
       updated_at: createdAt,
       series_slug: 'btc-5m',
-      eventTags: [],
+      eventTags: [
+        {
+          tag: { id: 7, name: 'Crypto', slug: 'crypto', translations: [{ name: 'Krypto' }] },
+        },
+      ],
       markets: [
         {
           condition_id: 'condition-1',
@@ -327,6 +331,9 @@ describe('event repository first-load queries', () => {
     const projection = new PgDialect().sqlToQuery(
       mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata(markets),
     )
+    expect(projection.sql).toContain('jsonb_typeof(to_jsonb("markets"."metadata"))')
+    expect(projection.sql).toContain('ELSE to_jsonb("markets"."metadata") END')
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.eventTags.with.tag.with.translations.columns).toEqual({ name: true })
     expect(projection.sql).toContain("#> '{event,acceptingOrders}'")
     expect(projection.sql).toContain("#> '{sports,market,acceptingOrders}'")
     expect(projection.sql).toContain("#> '{sports,event,archived}'")
@@ -341,6 +348,7 @@ describe('event repository first-load queries', () => {
       additional_context: 'Übersetzter Kontext',
       rules: 'Übersetzte Regeln',
       has_live_chart: true,
+      tags: [{ id: 7, name: 'Krypto', slug: 'crypto' }],
     })
     expect(mocks.outcomePrices).toHaveBeenCalledWith([])
     expect(result.data?.markets[0]).toMatchObject({
