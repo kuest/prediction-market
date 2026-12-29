@@ -208,6 +208,8 @@ describe('sync events route', () => {
     const storagePath = 'events/icons/event'
     expect(buildCanonicalIconStoragePath(id, storagePath)).toBe(`icons/source/${id}.png`)
     expect(buildCanonicalIconStoragePath(`https://assets.kuest.com/${id}`, storagePath)).toBe(`icons/source/${id}.png`)
+    expect(buildCanonicalIconStoragePath(`https://assets.kuest.com/${id}?signature=one`, storagePath)).toBe(storagePath)
+    expect(buildCanonicalIconStoragePath(`https://assets.kuest.com/${id}#fragment`, storagePath)).toBe(storagePath)
     expect(buildCanonicalIconStoragePath(`irys://${id}`, storagePath)).toBe(storagePath)
     expect(buildCanonicalIconStoragePath(`https://gateway.irys.xyz/${id}`, storagePath)).toBe(storagePath)
     expect(buildCanonicalIconStoragePath('https://example.com/icon.png', storagePath)).toBe(storagePath)
@@ -215,6 +217,12 @@ describe('sync events route', () => {
     expect(buildCanonicalIconStoragePath(`https://assets.kuest.com/${id}`, storagePath)).toBe(`icons/source/${id}.png`)
     expect(buildCanonicalIconStoragePath(`https://assets.operator.example/${id}`, storagePath)).toBe(
       `icons/source/${id}.png`,
+    )
+    expect(buildCanonicalIconStoragePath(`https://assets.operator.example/${id}?signature=two`, storagePath)).toBe(
+      storagePath,
+    )
+    expect(buildCanonicalIconStoragePath(`https://assets.kuest.com/${id}?signature=three`, storagePath)).toBe(
+      storagePath,
     )
   })
 
@@ -234,6 +242,21 @@ describe('sync events route', () => {
     const assetId = 'A'.repeat(43)
     expect(buildEventIconStoragePath(assetId, creator, 'Event title')).toBe(`icons/source/${assetId}.png`)
     expect(buildMarketIconStoragePath(assetId, 'condition-a')).toBe(`icons/source/${assetId}.png`)
+  })
+
+  it('uses collision-resistant sports logo keys while retaining immutable asset keys', async () => {
+    const { buildSportsLogoStoragePath } = await import('@/app/api/sync/events/route')
+    const first = 'https://example.com/logo?token=one'
+    const second = 'https://example.com/logo?token=two'
+    const path = buildSportsLogoStoragePath(first)
+    expect(path).toMatch(/^sports\/team-logos\/logo-[a-f0-9]{64}$/)
+    expect(path).toBe(buildSportsLogoStoragePath(first))
+    expect(path).not.toBe(buildSportsLogoStoragePath(second))
+    const assetId = 'A'.repeat(43)
+    expect(buildSportsLogoStoragePath(assetId)).toBe(`icons/source/${assetId}.png`)
+    expect(buildSportsLogoStoragePath(`https://assets.kuest.com/${assetId}?signed=value`)).toMatch(
+      /^sports\/team-logos\/logo-[a-f0-9]{64}$/,
+    )
   })
 
   it('reuses sports source payload when partial incoming identity resolves to the same source', async () => {

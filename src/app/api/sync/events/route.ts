@@ -3509,16 +3509,21 @@ function normalizeAssetReference(value: unknown): string | null {
   return resolveRemoteAssetReference(value, resolvePublicRuntimeEnv(process.env).assetsUrl)
 }
 
-function buildSportsLogoStoragePath(reference: string): string {
-  return buildCanonicalIconStoragePath(reference, `${SPORTS_LOGO_STORAGE_PREFIX}/logo-${hashStringToHex(reference)}`)
+export function buildSportsLogoStoragePath(reference: string): string {
+  const key = createHash('sha256').update(reference).digest('hex')
+  return buildCanonicalIconStoragePath(reference, `${SPORTS_LOGO_STORAGE_PREFIX}/logo-${key}`)
 }
 
 function resolveStableAssetReference(assetReference: unknown): string | null {
   const url = normalizeAssetReference(assetReference)
-  if (!url || !url.startsWith(`${resolvePublicRuntimeEnv(process.env).assetsUrl}/`)) {
+  if (!url) {
     return null
   }
-  const id = new URL(url).pathname.slice(1)
+  const parsed = new URL(url)
+  if (parsed.origin !== resolvePublicRuntimeEnv(process.env).assetsUrl || parsed.search || parsed.hash) {
+    return null
+  }
+  const id = parsed.pathname.slice(1)
   return ASSET_ID.test(id) ? id : null
 }
 
@@ -3671,15 +3676,6 @@ function parseStoredMarketMetadata(value: unknown): Record<string, any> | null {
 
 function resolveStoredMetadataStatusFlag(value: unknown, keys: string[], defaultValue: boolean): boolean {
   return resolveMetadataStatusFlag(parseStoredMarketMetadata(value), keys, defaultValue)
-}
-
-function hashStringToHex(value: string) {
-  let hash = 2166136261
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
 function normalizeIntegerField(value: unknown): number | null {
