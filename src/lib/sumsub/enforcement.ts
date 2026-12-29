@@ -1,4 +1,7 @@
+import { unstable_rethrow } from 'next/navigation'
+
 import { SumsubRepository } from '@/lib/db/queries/sumsub'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 
 import { getSumsubSettings } from './settings'
 import 'server-only'
@@ -20,9 +23,12 @@ async function getSumsubTradingAccess(userId: string) {
 }
 
 export async function requireSumsubTradingApproval(userId: string) {
+  const startedAt = performance.now()
   try {
     return await getSumsubTradingAccess(userId)
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error)
+    logDatabaseQueryError(error, 'getSumsubTradingAccess', performance.now() - startedAt)
     return {
       allowed: false as const,
       code: SUMSUB_APPROVAL_REQUIRED_CODE,

@@ -337,13 +337,7 @@ async function loadHomeFeaturedEvents(eventSlugs: string[], locale: SupportedLoc
 
   const { data, error } = await EventRepository.getEventsBySlugs(normalizedSlugs, '', locale)
   if (error) {
-    const fallbackEvents = await Promise.all(
-      normalizedSlugs.map(async (requestedSlug) => {
-        const event = await loadHomeFeaturedEvent(requestedSlug, locale)
-        return event ? { requestedSlug, event } : null
-      }),
-    )
-    return fallbackEvents.filter((event): event is NonNullable<typeof event> => event !== null)
+    throw new Error('Failed to load featured event batch')
   }
 
   const eventsBySlug = new Map((data ?? []).map((event) => [event.slug, event]))

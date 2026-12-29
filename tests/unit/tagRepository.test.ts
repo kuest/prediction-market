@@ -86,16 +86,26 @@ describe('tagRepository.getMainTags', () => {
   })
 
   it('loads localized stable main tabs without touching dynamic counts or their cache', async () => {
-    mocks.runQuery
-      .mockResolvedValueOnce({ data: [{ id: 1, name: 'Crypto', slug: 'crypto' }], error: null })
-      .mockResolvedValueOnce({ data: [{ tag_id: 1, name: 'Cripto' }], error: null })
+    mocks.runQuery.mockResolvedValueOnce({ data: [{ id: 1, name: 'Cripto', slug: 'crypto' }], error: null })
     const { TagRepository } = await import('@/lib/db/queries/tag')
     expect(await TagRepository.getMainTagStructure('pt')).toEqual({
       data: [{ id: 1, name: 'Cripto', slug: 'crypto' }],
       error: null,
     })
-    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
+    expect(mocks.runQuery).toHaveBeenCalledTimes(1)
     expect(mocks.cacheTag.mock.calls).toEqual([['main-tags:structure'], ['main-tag-name:1:pt']])
+  })
+
+  it('preserves original stable tab names if the localized join fails', async () => {
+    mocks.runQuery
+      .mockResolvedValueOnce({ data: null, error: 'Database unavailable' })
+      .mockResolvedValueOnce({ data: [{ id: 1, name: 'Crypto', slug: 'crypto' }], error: null })
+    const { TagRepository } = await import('@/lib/db/queries/tag')
+    expect(await TagRepository.getMainTagStructure('pt')).toEqual({
+      data: [{ id: 1, name: 'Crypto', slug: 'crypto' }],
+      error: 'Database unavailable',
+    })
+    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
   })
 
   it('keeps shared subcategories under each matching main category', async () => {
@@ -287,16 +297,9 @@ describe('tagRepository.getMainTags', () => {
       })
       .mockResolvedValueOnce({
         data: [
-          { id: 10, slug: 'stocks' },
-          { id: 11, slug: 'daily' },
-        ],
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: [
-          { tag_id: 1, name: 'Finanças' },
-          { tag_id: 2, name: 'Cripto' },
-          { tag_id: 10, name: 'Ações' },
+          { slug: 'finance', name: 'Finanças' },
+          { slug: 'crypto', name: 'Cripto' },
+          { slug: 'stocks', name: 'Ações' },
         ],
         error: null,
       })
@@ -305,6 +308,7 @@ describe('tagRepository.getMainTags', () => {
     const result = await TagRepository.getMainTags('pt')
 
     expect(result.error).toBeNull()
+    expect(mocks.runQuery).toHaveBeenCalledTimes(5)
     expect(result.data?.find((tag) => tag.slug === 'finance')?.sidebarItems).toContainEqual(
       expect.objectContaining({ slug: 'stocks', label: 'Ações', count: 0 }),
     )
@@ -346,7 +350,7 @@ describe('tagRepository.getMainTags', () => {
       })
       .mockResolvedValueOnce({ data: null, error: 'Database unavailable' })
       .mockResolvedValueOnce({
-        data: [{ tag_id: 1, name: 'Finanças' }],
+        data: [{ slug: 'finance', name: 'Finanças' }],
         error: null,
       })
 

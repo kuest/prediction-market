@@ -1,12 +1,21 @@
 import { inArray } from 'drizzle-orm'
+import { unstable_rethrow } from 'next/navigation'
 import { NextResponse } from 'next/server'
 
 import type { OpenOrderOutcomeMeta } from '@/lib/clob-open-orders'
 import type { ClobOrderType, UserOpenOrder } from '@/types'
 
-import { mapClobOpenOrder, normalizeClobId, normalizeClobOpenOrdersResponse } from '@/lib/clob-open-orders'
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
+import {
+  ClobOpenOrdersUnavailableError,
+  mapClobOpenOrder,
+  normalizeClobId,
+  normalizeClobOpenOrdersResponse,
+  OpenOrderMetadataUnavailableError,
+} from '@/lib/clob-open-orders'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
 import { buildClobHmacSignature } from '@/lib/hmac'
@@ -33,10 +42,11 @@ interface ClobOpenOrder {
 }
 
 export async function GET(request: Request) {
+  const startedAt = performance.now()
   try {
-    const user = await UserRepository.getCurrentUser({ minimal: true })
+    const user = await UserRepository.getCurrentUser({ minimal: true, throwOnError: true })
     if (!user) {
-      return NextResponse.json({ data: [], next_cursor: '' })
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 })
     }
 
     const { clobUrl } = resolvePublicRuntimeEnv(process.env)
@@ -77,22 +87,34 @@ export async function GET(request: Request) {
       nextCursor,
     })
 
+    if (marketFilter && clobOrders.some((order) => normalizeClobId(order.market) !== normalizeClobId(marketFilter))) {
+      throw new ClobOpenOrdersUnavailableError('Invalid open orders market.')
+    }
     const conditionIds = Array.from(new Set(clobOrders.map((order) => normalizeClobId(order.market)).filter(Boolean)))
 
     const { data: marketMetadata, error: marketError } = await fetchMarketMetadata(conditionIds)
-    if (marketError) {
-      console.error('Failed to fetch market metadata', marketError)
+    if (marketError || !marketMetadata) {
+      return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
     }
 
-    const { marketMap, outcomeMap } = buildMarketLookups(marketMetadata ?? [])
+    const { marketMap, outcomeMap } = buildMarketLookups(marketMetadata)
 
     const normalizedOrders = clobOrders
       .map((order) => mapClobOpenOrder(order, marketMap, outcomeMap))
       .filter((order): order is UserOpenOrder => Boolean(order))
     return NextResponse.json({ data: normalizedOrders, next_cursor })
   } catch (error) {
-    console.error('API Error:', error)
-    return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 500 })
+    unstable_rethrow(error)
+    if (error instanceof ClobOpenOrdersUnavailableError) {
+      return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 502 })
+    }
+    if (error instanceof AuthenticationUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 })
+    }
+    if (!(error instanceof OpenOrderMetadataUnavailableError)) {
+      logDatabaseQueryError(error, 'portfolio open orders', performance.now() - startedAt)
+    }
+    return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
   }
 }
 
@@ -142,12 +164,12 @@ async function fetchClobOpenOrders({
       KUEST_SIGNATURE: signature,
     },
     signal: AbortSignal.timeout(8_000),
+  }).catch(() => {
+    throw new ClobOpenOrdersUnavailableError('Failed to fetch open orders.')
   })
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => null)
-    const message = typeof payload?.error === 'string' ? payload.error : undefined
-    throw new Error(message || `Failed to fetch open orders (status ${response.status})`)
+    throw new ClobOpenOrdersUnavailableError(`Failed to fetch open orders (status ${response.status})`)
   }
 
   const result = await response.json().catch(() => null)
@@ -257,6 +279,7 @@ function buildMarketLookups(
       const normalizedToken = normalizeClobId(outcome.token_id)
       if (normalizedToken) {
         outcomeMap.set(normalizedToken, {
+          conditionId: market.condition_id,
           index: outcome.outcome_index,
           text: outcome.outcome_text || '',
         })

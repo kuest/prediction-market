@@ -18,26 +18,26 @@ interface CancelAllOrdersResult {
 }
 
 export async function cancelAllOrdersAction(): Promise<CancelAllOrdersResult> {
-  const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true })
-  if (!user) {
-    return { cancelled: [], notCanceled: {}, error: UNAUTHENTICATED_ERROR }
-  }
-
-  const auth = await getUserTradingAuthSecrets(user.id)
-  if (!auth?.clob) {
-    return { cancelled: [], notCanceled: {}, error: TRADING_AUTH_REQUIRED_ERROR }
-  }
-  if (!user.deposit_wallet_address) {
-    return { cancelled: [], notCanceled: {}, error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
-  }
-
-  const method = 'DELETE'
-  const path = '/cancel-all'
-  const { clobUrl } = resolvePublicRuntimeEnv(process.env)
-  const timestamp = Math.floor(Date.now() / 1000)
-  const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path)
-
   try {
+    const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
+    if (!user) {
+      return { cancelled: [], notCanceled: {}, error: UNAUTHENTICATED_ERROR }
+    }
+
+    const auth = await getUserTradingAuthSecrets(user.id)
+    if (!auth?.clob) {
+      return { cancelled: [], notCanceled: {}, error: TRADING_AUTH_REQUIRED_ERROR }
+    }
+    if (!user.deposit_wallet_address) {
+      return { cancelled: [], notCanceled: {}, error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
+    }
+
+    const method = 'DELETE'
+    const path = '/cancel-all'
+    const { clobUrl } = resolvePublicRuntimeEnv(process.env)
+    const timestamp = Math.floor(Date.now() / 1000)
+    const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path)
+
     const response = await fetch(`${clobUrl}${path}`, {
       method,
       headers: {

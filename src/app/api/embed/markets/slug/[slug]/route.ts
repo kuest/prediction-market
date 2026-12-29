@@ -1,16 +1,20 @@
 import { eq } from 'drizzle-orm'
+import { unstable_rethrow } from 'next/navigation'
 import { NextResponse } from 'next/server'
 
 import { buildEmbedMarket, withEmbedCors } from '@/app/api/embed/_utils'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { EventRepository } from '@/lib/db/queries/event'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { db } from '@/lib/drizzle'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
 
 export async function OPTIONS() {
   return withEmbedCors(new NextResponse(null, { status: 204 }))
 }
 
 export async function GET(_: Request, { params }: { params: Promise<{ slug: string }> }) {
+  const startedAt = performance.now()
   try {
     const { slug } = await params
     const marketRecord = await db.query.markets.findFirst({
@@ -29,7 +33,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ slug: stri
     }
 
     const { data: event, error } = await EventRepository.getEventBySlug(marketRecord.event.slug)
-    if (error || !event) {
+    if (error !== EVENT_NOT_FOUND && (error || !event)) {
+      return withEmbedCors(NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 }))
+    }
+    if (!event) {
       return withEmbedCors(NextResponse.json({ error: 'Market not found' }, { status: 404 }))
     }
 
@@ -40,7 +47,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ slug: stri
 
     return withEmbedCors(NextResponse.json(buildEmbedMarket(market, event)))
   } catch (error) {
-    console.error('Embed market API error:', error)
-    return withEmbedCors(NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 500 }))
+    unstable_rethrow(error)
+    logDatabaseQueryError(error, 'market embed', performance.now() - startedAt)
+    return withEmbedCors(NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 }))
   }
 }

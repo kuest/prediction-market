@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { TRADING_AUTH_REQUIRED_ERROR } from '@/lib/trading-auth/errors'
 
 import { hoisted } from '../bun-test-helpers'
@@ -35,6 +36,15 @@ describe('cancelOrderAction', () => {
 
     const { cancelOrderAction } = await import('@/app/[locale]/(platform)/event/[slug]/_actions/cancel-order')
     expect(await cancelOrderAction('order-1')).toEqual({ error: 'Unauthenticated.' })
+  })
+
+  it('does not misreport a temporarily unavailable authentication service as logged out', async () => {
+    mocks.getCurrentUser.mockRejectedValueOnce(new AuthenticationUnavailableError())
+    const { cancelOrderAction } = await import('@/app/[locale]/(platform)/event/[slug]/_actions/cancel-order')
+    expect(await cancelOrderAction('order-1')).toEqual({
+      error: 'Unable to cancel this order right now. Please try again.',
+    })
+    expect(mocks.getUserTradingAuthSecrets).not.toHaveBeenCalled()
   })
 
   it('requires trading auth and Deposit Wallet', async () => {

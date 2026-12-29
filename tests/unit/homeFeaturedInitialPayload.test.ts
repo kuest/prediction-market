@@ -125,6 +125,12 @@ describe('home featured initial payload', () => {
     })
   })
 
+  it('does not fan out featured queries after a batch failure', async () => {
+    mocks.events.mockResolvedValueOnce({ data: null, error: 'database failed' })
+    await expect(listHomeFeaturedEvents('en')).rejects.toThrow('Failed to load featured event batch')
+    expect(mocks.event).not.toHaveBeenCalled()
+  })
+
   afterEach(() => {
     unstubAllGlobals()
     unstubAllEnvs()

@@ -4,6 +4,7 @@ import { SQL } from 'bun'
 import { drizzle } from 'drizzle-orm/bun-sql/postgres'
 import { bunSqlPgCodecs } from 'drizzle-orm/bun-sql/postgres/codecs'
 
+import { resolveDatabasePoolOptions } from './db/pool-options'
 import { relations } from './db/relations'
 
 type DrizzleDb = BunSQLDatabase<typeof relations>
@@ -44,11 +45,7 @@ function createDb(): DrizzleDb {
 
   const client =
     globalForDb.client ??
-    new SQL(url, {
-      prepare: false,
-      connectionTimeout: 10,
-      idleTimeout: 20,
-    })
+    new SQL(url, resolveDatabasePoolOptions(process.env, url))
   globalForDb.client = client
 
   const database =

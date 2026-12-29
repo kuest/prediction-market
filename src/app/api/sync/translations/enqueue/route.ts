@@ -9,11 +9,12 @@ import type {
 } from '@/lib/translations/jobs'
 
 import {
-  loadAutomaticTranslationsEnabled,
-  loadEnabledLocales,
-  loadRulesTranslationsEnabled,
+  getAutomaticTranslationsEnabledFromSettings,
+  getEnabledLocalesInOrderFromSettings,
+  getRulesTranslationsEnabledFromSettings,
 } from '@/i18n/locale-settings'
-import { loadOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
+import { parseOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
+import { SettingsRepository } from '@/lib/db/queries/settings'
 import {
   event_translations as eventTranslationsTable,
   events as eventsTable,
@@ -194,13 +195,15 @@ export async function GET(request: Request) {
     request,
     jobName: 'translation-enqueue',
     handler: async () => {
-      const [openRouterSettings, automaticTranslationsEnabled, rulesTranslationsEnabled, enabledLocales] =
-        await Promise.all([
-          loadOpenRouterProviderSettings(),
-          loadAutomaticTranslationsEnabled(),
-          loadRulesTranslationsEnabled(),
-          loadEnabledLocales(),
-        ])
+      const { data, error } = await SettingsRepository.getSettings()
+      if (error) {
+        throw new Error('Unable to load translation settings.')
+      }
+      const settings = data ?? undefined
+      const openRouterSettings = parseOpenRouterProviderSettings(settings)
+      const automaticTranslationsEnabled = getAutomaticTranslationsEnabledFromSettings(settings)
+      const rulesTranslationsEnabled = getRulesTranslationsEnabledFromSettings(settings)
+      const enabledLocales = getEnabledLocalesInOrderFromSettings(settings)
       const enabledTranslationLocales = enabledLocales.filter(isNonDefaultLocale)
 
       if (!automaticTranslationsEnabled && !rulesTranslationsEnabled) {
