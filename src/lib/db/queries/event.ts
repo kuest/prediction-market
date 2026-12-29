@@ -79,7 +79,7 @@ import {
   selectRelatedEventCandidates,
 } from '@/lib/event-related'
 import { buildPublicEventListVisibilityCondition, HIDE_FROM_NEW_TAG_SLUG } from '@/lib/event-visibility'
-import { resolveSportsSection } from '@/lib/events-routing'
+import { isRedundantSettledUpDownMarket, resolveSportsSection } from '@/lib/events-routing'
 import { resolveDisplayPrice } from '@/lib/market-chance'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -3906,7 +3906,10 @@ export const EventRepository = {
     })
   },
 
-  async getEventRouteBySlug(slug: string): Promise<
+  async getEventRouteBySlug(
+    slug: string,
+    cachePolicy?: 'alias',
+  ): Promise<
     QueryResult<{
       slug: string
       series_slug: string | null
@@ -3922,7 +3925,7 @@ export const EventRepository = {
     'use cache'
     cacheTag(cacheTags.event(slug))
 
-    return runQuery(async () => {
+    const result = await runQuery(async () => {
       interface EventRouteRow {
         id: string
         slug: string
@@ -3997,6 +4000,16 @@ export const EventRepository = {
         error: null,
       }
     })
+
+    if (cachePolicy === 'alias') {
+      if (result.data && isRedundantSettledUpDownMarket(result.data, slug)) {
+        cacheLife('max')
+      } else {
+        cacheLife({ stale: 30, revalidate: 15, expire: 30 })
+      }
+    }
+
+    return result
   },
 
   async getEventConditionChangeLogBySlug(slug: string): Promise<QueryResult<ConditionChangeLogEntry[]>> {

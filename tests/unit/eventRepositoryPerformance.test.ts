@@ -136,6 +136,42 @@ describe('event repository first-load queries', () => {
     })
   })
 
+  it('uses a short alias cache lifetime on transient errors, then a long lifetime on recovery', async () => {
+    const slug = 'btc-updown-15m-1793623500'
+    mocks.select
+      .mockImplementationOnce(() => {
+        throw new Error('Database temporarily unavailable')
+      })
+      .mockReturnValueOnce(
+        queryResult(
+          Promise.resolve([
+            { id: 'btc', slug, series_slug: 'btc-up-or-down-15m', status: 'resolved', total_markets_count: 1 },
+          ]),
+        ),
+      )
+      .mockReturnValueOnce(queryResult(Promise.resolve([{ slug: 'crypto' }])))
+
+    expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).data).toBeNull()
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 15, expire: 30 })
+    expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).data?.status).toBe('resolved')
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith('max')
+  })
+
+  it('keeps non-final alias decisions on a short cache profile and ordinary route loading unchanged', async () => {
+    const slug = 'btc-updown-15m-1793623500'
+    const event = { id: 'btc', slug, series_slug: 'btc-up-or-down-15m', status: 'active', total_markets_count: 1 }
+    mocks.select
+      .mockReturnValueOnce(queryResult(Promise.resolve([event])))
+      .mockReturnValueOnce(queryResult(Promise.resolve([])))
+      .mockReturnValueOnce(queryResult(Promise.resolve([event])))
+      .mockReturnValueOnce(queryResult(Promise.resolve([])))
+    await EventRepository.getEventRouteBySlug(slug, 'alias')
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 15, expire: 30 })
+    mocks.cacheLife.mockClear()
+    await EventRepository.getEventRouteBySlug(slug)
+    expect(mocks.cacheLife).not.toHaveBeenCalled()
+  })
+
   it('keeps real live prices while avoiding the sports menu for crypto events', async () => {
     mocks.findFirst.mockResolvedValue({
       id: 'btc',

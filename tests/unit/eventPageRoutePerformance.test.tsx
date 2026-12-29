@@ -104,8 +104,8 @@ describe('cold event route loading', () => {
     })
   })
 
-  it('permanently redirects a resolved single-market Up/Down alias without loading page data', async () => {
-    const slug = 'btc-updown-15m-1764540000'
+  it('preserves the existing render-time redirect for other settled Up/Down slugs', async () => {
+    const slug = 'previous-round'
     mocks.getEventRouteBySlug.mockResolvedValue({
       slug,
       series_slug: 'btc-up-or-down-15m',
@@ -125,10 +125,12 @@ describe('cold event route loading', () => {
   })
 
   it.each([
+    { status: 'resolved', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
+    { status: 'archived', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
     { status: 'active', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
     { status: 'resolved', total_markets_count: 2, series_slug: 'btc-up-or-down-15m' },
     { status: 'resolved', total_markets_count: 1, series_slug: 'other-series' },
-  ])('preserves non-redundant market pages: %j', async (details) => {
+  ])('renders market pages when the proxy does not confirm a redirect: %j', async (details) => {
     const slug = 'btc-updown-15m-1764540000'
     const event = { slug, ...details }
     mocks.getEventRouteBySlug.mockResolvedValue(event)

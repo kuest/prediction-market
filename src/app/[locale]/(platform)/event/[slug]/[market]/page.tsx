@@ -8,6 +8,7 @@ import EventStructuredData from '@/components/seo/EventStructuredData'
 import { permanentRedirect, redirect } from '@/i18n/navigation'
 import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
+import { isEventAliasCandidate } from '@/lib/event-alias-redirect'
 import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
 import { getEventPageCacheLife } from '@/lib/event-page-cache'
@@ -49,7 +50,7 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
   cacheTag(cacheTags.event(slug))
 
   const route = getEventRouteBySlug(slug)
-  if (slug === market) {
+  if (slug === market && !isEventAliasCandidate(slug)) {
     const eventRoute = await route
     if (!eventRoute) {
       notFound()
