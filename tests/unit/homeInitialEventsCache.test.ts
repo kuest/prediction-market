@@ -17,10 +17,16 @@ describe('homeInitialEventsCache', () => {
     })
   })
 
-  it('normalizes the runtime timestamp to the current fifteen-minute window', () => {
+  it('normalizes the runtime timestamp to current list-cache window, including five-minute rounds', () => {
     useFakeTimers()
     jest.setSystemTime(new Date('2026-05-11T12:34:56.789Z'))
 
     expect(getHomeInitialCurrentTimestamp()).toBe(Date.parse('2026-05-11T12:30:00.000Z'))
+    jest.setSystemTime(new Date('2026-05-11T12:35:00.000Z'))
+    expect(getHomeInitialCurrentTimestamp()).toBe(Date.parse('2026-05-11T12:35:00.000Z'))
+    jest.setSystemTime(new Date('2026-05-11T12:44:59.999Z'))
+    expect(getHomeInitialCurrentTimestamp()).toBe(Date.parse('2026-05-11T12:40:00.000Z'))
+    jest.setSystemTime(new Date('2026-05-11T12:45:00.000Z'))
+    expect(getHomeInitialCurrentTimestamp()).toBe(Date.parse('2026-05-11T12:45:00.000Z'))
   })
 })

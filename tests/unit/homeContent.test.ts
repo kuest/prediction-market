@@ -87,7 +87,7 @@ describe('homeContent', () => {
 
     expect(mocks.listHomeEventsPage).toHaveBeenCalledWith(
       expect.objectContaining({
-        currentTimestamp: Date.parse('2026-05-11T12:30:00.000Z'),
+        currentTimestamp: Date.parse('2026-05-11T12:40:00.000Z'),
       }),
     )
 
