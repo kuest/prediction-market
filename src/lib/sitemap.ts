@@ -131,18 +131,17 @@ async function getSitemapSettings() {
 
 async function getSitemapSnapshot() {
   const settings = await getSitemapSettings()
-  const [categoryEntries, predictionChunks, activeEvents, closedEvents] = await Promise.all([
+  const [categoryEntries, predictionChunks, eventChunks] = await Promise.all([
     getCategorySitemapEntries(),
     getPredictionSitemapChunks(settings.options, settings.refreshAt),
-    getEventSitemapChunks(settings.options, settings.refreshAt, 'active'),
-    getEventSitemapChunks(settings.options, settings.refreshAt, 'closed'),
+    getEventSitemapChunks(settings.options, settings.refreshAt, 'all'),
   ])
   return {
     ...settings,
     categoryEntries,
     docsEntries: getDocsSitemapEntries(settings.lastModified),
     predictionChunks,
-    eventChunks: { active: activeEvents.active, closedByMonth: closedEvents.closedByMonth },
+    eventChunks,
   }
 }
 
@@ -420,7 +419,7 @@ async function getPredictionSitemapChunks(
 async function getEventSitemapChunks(
   options: SitemapRenderOptions,
   refreshAt: number,
-  scope: 'active' | 'closed',
+  scope: 'all' | 'active' | 'closed',
 ): Promise<EventSitemapChunks> {
   'use cache'
   cacheLife(getSitemapCacheLife(refreshAt))
@@ -475,7 +474,9 @@ async function getEventSitemapChunks(
           eq(events.is_hidden, false),
           scope === 'active'
             ? and(eq(events.status, 'active'), hasUnresolvedMarkets)
-            : sql`(${events.status} IN ('resolved', 'archived') OR (${events.status} = 'active' AND NOT ${hasUnresolvedMarkets}))`,
+            : scope === 'closed'
+              ? sql`(${events.status} IN ('resolved', 'archived') OR (${events.status} = 'active' AND NOT ${hasUnresolvedMarkets}))`
+              : undefined,
           hasAnyMarkets,
           buildPublicEventListVisibilityCondition(events.id),
         ),

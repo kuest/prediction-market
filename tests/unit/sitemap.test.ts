@@ -280,7 +280,7 @@ describe('generated sitemap index', () => {
       expectedIds.map((id) => `https://markets.example/sitemaps/${id}.xml`),
     )
 
-    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(5)
+    expect(mocks.cacheTag.mock.calls.filter(([tag]) => tag === 'sitemap')).toHaveLength(4)
 
     const children = await Promise.all(
       expectedIds.slice(3).map(async (id) => {

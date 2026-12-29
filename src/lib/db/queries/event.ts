@@ -1092,9 +1092,10 @@ function eventResource(
     const normalizedCurrentVolume24h = Number(market.volume_24h || 0)
     const normalizedTotalVolume = Number(market.volume || 0)
     const marketMetadata = parseMarketMetadata(market.metadata)
+    const { icon_repair_at: _repairAt, icon_repair_attempts: _repairAttempts, ...publicMarket } = market
 
     return {
-      ...market,
+      ...publicMarket,
       ...(localizedRulesValue && typeof market.market_rules === 'string' && market.market_rules.trim() === sourceRules
         ? { market_rules: localizedRulesValue }
         : {}),
@@ -2331,7 +2332,10 @@ export const EventRepository = {
       )
       const [tagNames, chartSeries] = await Promise.all([
         getLocalizedTagNamesById(tagIds, props.locale ?? DEFAULT_LOCALE),
-        getEnabledLiveChartSeriesSlugs(),
+        getEnabledLiveChartSeriesSlugs().catch((error) => {
+          logLiveChartQueryFailure('home-candidates', error)
+          return new Set<string>()
+        }),
       ])
       const byId = new Map(
         rows
@@ -2571,6 +2575,7 @@ export const EventRepository = {
           },
           with: {
             markets: {
+              columns: { icon_repair_at: false, icon_repair_attempts: false },
               with: {
                 sports: true,
                 condition: {
@@ -2627,6 +2632,7 @@ export const EventRepository = {
           },
           with: {
             markets: {
+              columns: { icon_repair_at: false, icon_repair_attempts: false },
               with: {
                 sports: true,
                 condition: {
@@ -2677,6 +2683,7 @@ export const EventRepository = {
           },
           with: {
             markets: {
+              columns: { icon_repair_at: false, icon_repair_attempts: false },
               with: {
                 sports: true,
                 condition: {
@@ -2742,6 +2749,7 @@ export const EventRepository = {
           },
           with: {
             markets: {
+              columns: { icon_repair_at: false, icon_repair_attempts: false },
               with: {
                 sports: true,
                 condition: {
@@ -2829,6 +2837,7 @@ export const EventRepository = {
         },
         with: {
           markets: {
+            columns: { icon_repair_at: false, icon_repair_attempts: false },
             with: {
               sports: true,
               condition: {
@@ -4493,8 +4502,12 @@ export const EventRepository = {
           where: { RAW: (table) => and(eq(table.slug, slug), eq(table.is_hidden, false))! },
           with: {
             markets: {
+              columns: {
+                icon_repair_at: false,
+                icon_repair_attempts: false,
+                ...(projectMetadata && { metadata: false }),
+              },
               ...(projectMetadata && {
-                columns: { metadata: false },
                 extras: {
                   metadata: (table) =>
                     sql<
@@ -4611,6 +4624,7 @@ export const EventRepository = {
         },
         with: {
           markets: {
+            columns: { icon_repair_at: false, icon_repair_attempts: false },
             with: {
               sports: true,
               condition: {
@@ -4693,6 +4707,7 @@ export const EventRepository = {
         },
         with: {
           markets: {
+            columns: { icon_repair_at: false, icon_repair_attempts: false },
             with: {
               sports: true,
               condition: {

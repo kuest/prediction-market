@@ -11,6 +11,7 @@ import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 const mocks = hoisted(() => ({
   select: mock(),
   findFirst: mock(),
+  findMany: mock(),
   cacheLife: mock(),
   cacheTag: mock(),
   sportsResolver: mock(),
@@ -19,7 +20,7 @@ const mocks = hoisted(() => ({
 
 void mock.module('next/cache', () => ({ cacheLife: mocks.cacheLife, cacheTag: mocks.cacheTag }))
 void mock.module('@/lib/drizzle', () => ({
-  db: { select: mocks.select, query: { events: { findFirst: mocks.findFirst } } },
+  db: { select: mocks.select, query: { events: { findFirst: mocks.findFirst, findMany: mocks.findMany } } },
 }))
 void mock.module('@/lib/db/queries/sports-menu', () => ({ getSportsSlugResolverFromDb: mocks.sportsResolver }))
 void mock.module('@/lib/clob-event-prices', () => ({
@@ -38,6 +39,7 @@ function queryResult<T>(result: Promise<T>, onStart = () => {}) {
     where: () => query,
     orderBy: () => query,
     limit: () => query,
+    offset: () => query,
     then: (resolve: (value: T) => unknown, reject: (error: unknown) => unknown) => {
       onStart()
       return result.then(resolve, reject)
@@ -188,6 +190,8 @@ describe('event repository first-load queries', () => {
           condition_id: 'condition-1',
           title: 'Up or down',
           slug: 'up-or-down',
+          icon_repair_at: createdAt,
+          icon_repair_attempts: 2,
           condition: { outcomes: [{ token_id: 'up-token', outcome_index: 0, outcome_text: 'Up' }] },
         },
       ],
@@ -203,6 +207,8 @@ describe('event repository first-load queries', () => {
 
     expect(result.error).toBeNull()
     expect(mocks.sportsResolver).not.toHaveBeenCalled()
+    expect(result.data?.markets[0]).not.toHaveProperty('icon_repair_at')
+    expect(result.data?.markets[0]).not.toHaveProperty('icon_repair_attempts')
     expect(result.data?.markets[0]?.outcomes[0]).toMatchObject({
       buy_price: 0.43,
       sell_price: 0.41,
@@ -273,7 +279,11 @@ describe('event repository first-load queries', () => {
 
     const result = await EventRepository.getEventBySlug(slug, '', 'de', 'page')
     expect(result.error).toBeNull()
-    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.columns).toEqual({ metadata: false })
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.columns).toEqual({
+      metadata: false,
+      icon_repair_at: false,
+      icon_repair_attempts: false,
+    })
     expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata).toBeFunction()
     const projection = new PgDialect().sqlToQuery(
       mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata(markets),
@@ -306,7 +316,10 @@ describe('event repository first-load queries', () => {
     mocks.select.mockReset().mockReturnValue(queryResult(Promise.resolve([{ series_slug: 'btc-5m' }])))
     await EventRepository.getEventBySlug(slug, '', 'en')
     expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('extras')
-    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('columns')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets.columns).toEqual({
+      icon_repair_at: false,
+      icon_repair_attempts: false,
+    })
   })
 
   it('falls back to the original query on PostgreSQL versions without the projection functions', async () => {
@@ -380,6 +393,36 @@ describe('event repository first-load queries', () => {
         true,
       )
       expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('preserves candidate cards when optional live-chart config fails', async () => {
+    mocks.select.mockImplementation((columns?: Record<string, unknown>) => {
+      if (columns?.series_slug) {
+        throw new Error('chart configuration temporarily unavailable')
+      }
+      return queryResult(Promise.resolve(columns?.id ? [{ id: 'candidate' }] : []))
+    })
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'candidate',
+        slug: 'round',
+        status: 'active',
+        series_slug: 'btc-15m',
+        created_at: createdAt,
+        updated_at: createdAt,
+        eventTags: [],
+        markets: [{ is_resolved: false, condition: { resolved: false } }],
+      },
+    ])
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = await EventRepository.listEventCandidates({ tag: 'crypto', locale: 'en' })
+      expect(result.error).toBeNull()
+      expect(result.data).toHaveLength(1)
+      expect(result.data?.[0]).toMatchObject({ slug: 'round', has_live_chart: false })
     } finally {
       warn.mockRestore()
     }

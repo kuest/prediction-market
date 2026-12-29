@@ -33,13 +33,19 @@ function fixtureId(index: number) {
   return String(index).padStart(26, '0')
 }
 
-const sources = Array.from({ length: 550 }, (_, index) => ({
+const baselineSources = Array.from({ length: 550 }, (_, index) => ({
   id: fixtureId(index + 1),
   title: `Fixture ${index + 1}`,
+  createdAt: `2026-12-28 00:00:00.${String(index + 1).padStart(6, '0')}+00`,
 }))
+let sources = [...baselineSources]
+function markerFor(index: number) {
+  const row = baselineSources[index - 1]!
+  return JSON.stringify([row.createdAt, row.id])
+}
 let existingJobsPending = false
 const markers = new Map<string, string>()
-const reads: { table: string; after?: string; columns: string[] }[] = []
+const reads: { table: string; after?: string; columns: string[]; ids?: unknown[] }[] = []
 
 function sourceHash(title: string) {
   return createHash('sha256').update(title).digest('hex')
@@ -48,12 +54,14 @@ function sourceHash(title: string) {
 describe('translation discovery cursors', () => {
   beforeEach(() => {
     existingJobsPending = false
+    sources = [...baselineSources]
     markers.clear()
     reads.length = 0
     mocks.select.mockReset().mockImplementation((columns) => {
       let table = ''
       let parameters: unknown[] = []
       let after: string | undefined
+      let afterTime: string | undefined
       let limit = Number.POSITIVE_INFINITY
       const query = {
         from: (value: Parameters<typeof getTableName>[0]) => {
@@ -66,6 +74,7 @@ describe('translation discovery cursors', () => {
             parameters = params
             if (table === 'events' && sql.includes(' > ')) {
               after = params.find((value) => typeof value === 'string' && value.length === 26) as string
+              afterTime = params.find((value) => typeof value === 'string' && value.startsWith('2026-')) as string
             }
           }
           return query
@@ -76,13 +85,21 @@ describe('translation discovery cursors', () => {
           return query
         },
         then: (resolve: (value: unknown[]) => unknown) => {
-          reads.push({ table, after, columns: Object.keys(columns ?? {}) })
           const ids = parameters.filter((value) => typeof value === 'string' && value.length === 26)
+          reads.push({ table, after, columns: Object.keys(columns ?? {}), ids })
           if (table === 'settings') {
             return resolve([...markers].map(([key, value]) => ({ key, value })))
           }
           if (table === 'events') {
-            const selected = after ? sources.filter((row) => row.id > after) : sources
+            const ordered = [...sources].sort(
+              (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+            )
+            const selected =
+              after && afterTime
+                ? ordered.filter(
+                    (row) => row.createdAt > afterTime! || (row.createdAt === afterTime && row.id > after!),
+                  )
+                : ordered
             return resolve(
               (!after && ids.length > 0 ? selected.filter((row) => ids.includes(row.id)) : selected).slice(0, limit),
             )
@@ -143,8 +160,8 @@ describe('translation discovery cursors', () => {
     const request = new Request('https://example.test/api/sync/translations/enqueue')
     const first = await GET(request)
     expect(first.status).toBe(200)
-    expect(markers.get('deterministic')).toBe(fixtureId(500))
-    expect(markers.get('event-title')).toBe(fixtureId(500))
+    expect(markers.get('deterministic')).toBe(markerFor(500))
+    expect(markers.get('event-title')).toBe(markerFor(500))
     expect(reads.filter((read) => read.table === 'events')).toHaveLength(10)
     expect(reads.filter((read) => read.table === 'events').every((read) => !read.columns.includes('rules'))).toBe(true)
     expect(reads.filter((read) => read.table === 'tags')).toHaveLength(1)
@@ -164,8 +181,29 @@ describe('translation discovery cursors', () => {
     existingJobsPending = true
     const response = await GET(new Request('https://example.test/api/sync/translations/enqueue'))
     expect(response.status).toBe(200)
-    expect(markers.get('event-title')).toBe(fixtureId(500))
+    expect(markers.get('event-title')).toBe(markerFor(500))
     expect(reads.filter((read) => read.table === 'events')).toHaveLength(10)
+  })
+
+  it('reconciles a later-created event with a lower ULID and resets legacy ID-only markers', async () => {
+    markers.set('deterministic', fixtureId(500))
+    markers.set('event-title', fixtureId(500))
+    const request = new Request('https://example.test/api/sync/translations/enqueue')
+    await GET(request)
+    expect(markers.get('event-title')).toBe(markerFor(500))
+    expect(reads.find((read) => read.table === 'events')?.after).toBeUndefined()
+    // ULIDs generated within the same millisecond need not be lexically monotonic.
+    const inserted = {
+      id: '0000000000000000000000000A',
+      title: 'New lower ULID',
+      createdAt: '2026-12-28 00:00:00.000501+00',
+    }
+    sources.push(inserted)
+    reads.length = 0
+    const response = await GET(request)
+    expect(response.status).toBe(200)
+    expect(reads.some((read) => read.table === 'event_translations' && read.ids?.includes(inserted.id))).toBe(true)
+    expect(markers.get('event-title')).toBe('')
   })
 
   it('checks only explicitly changed events without touching persistent reconciliation cursors', async () => {

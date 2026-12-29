@@ -97,6 +97,9 @@ export const events = pgTable(
     resolved_at: timestamp({ withTimezone: true }),
   },
   (table) => ({
+    translationDiscoveryCursorIdx: index('idx_events_translation_discovery_created_id')
+      .on(table.created_at, table.id)
+      .where(sql`${table.status} <> 'resolved' AND ${table.resolved_at} IS NULL`),
     titleSearchIdx: index('idx_events_title_lower_gin_trgm').using(
       'gin',
       sql`LOWER(${table.title}) extensions.gin_trgm_ops`,

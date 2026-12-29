@@ -88,11 +88,13 @@ interface ExistingDiscoveryJobRow {
 }
 
 interface EventSourceRow {
+  cursor: string
   id: string
   title: string
 }
 
 interface EventRulesSourceRow {
+  cursor: string
   id: string
   rules: string
 }
@@ -157,6 +159,7 @@ interface TranslationDiscoveryConfig<TSource> {
   loadSourcePage: (after: string | null, eventIds: string[] | null) => Promise<TranslationDiscoveryPage<TSource>>
   loadTranslationMetaMap: (sourceRows: TSource[], locales: NonDefaultLocale[]) => Promise<Map<string, TranslationMeta>>
   getSourceId: (sourceRow: TSource) => string | number
+  getSourceCursor?: (sourceRow: TSource) => string
   getSourceText: (sourceRow: TSource) => string
   getSourceHash?: (sourceText: string, locale: NonDefaultLocale) => string
   buildJobRow: (input: BuildTranslationJobRowInput<TSource>) => JobUpsertRow
@@ -530,7 +533,8 @@ async function loadDiscoveryCursors(eventIds: string[] | null): Promise<Record<D
       {
         key,
         original: values.get(key) ?? null,
-        after: values.get(key) || null,
+        after:
+          key === 'tag-name' ? values.get(key) || null : decodeEventCursor(values.get(key)) ? values.get(key)! : null,
         eventIds,
         scanned: 0,
         exhausted: key === 'tag-name' && eventIds !== null,
@@ -648,6 +652,7 @@ async function enqueueEventDiscoveryJobs(
     loadSourcePage: loadEventSourcePage,
     loadTranslationMetaMap: loadEventTranslationMetaMap,
     getSourceId: (sourceRow) => sourceRow.id,
+    getSourceCursor: (sourceRow) => sourceRow.cursor,
     getSourceText: (sourceRow) => sourceRow.title,
     getSourceHash: (sourceText, locale) =>
       buildSourceHash(
@@ -690,6 +695,7 @@ async function enqueueEventRulesDiscoveryJobs(
     loadSourcePage: loadEventRulesSourcePage,
     loadTranslationMetaMap: loadEventRulesTranslationMetaMap,
     getSourceId: (sourceRow) => sourceRow.id,
+    getSourceCursor: (sourceRow) => sourceRow.cursor,
     getSourceText: (sourceRow) => sourceRow.rules,
     buildJobRow: buildEventRulesTranslationJobRow,
   })
@@ -770,7 +776,7 @@ async function enqueueTranslationDiscoveryJobs<TSource>(
           }
         }
         if (!reachedJobLimit) {
-          lastCompletedId = String(config.getSourceId(sourceRow))
+          lastCompletedId = config.getSourceCursor?.(sourceRow) ?? String(config.getSourceId(sourceRow))
         }
       }
 
@@ -788,6 +794,39 @@ async function enqueueTranslationDiscoveryJobs<TSource>(
   return enqueued
 }
 
+function encodeEventCursor(row: { createdAt: string; id: string }) {
+  return JSON.stringify([row.createdAt, row.id])
+}
+
+function decodeEventCursor(value: string | null | undefined): [string, string] | null {
+  if (!value?.startsWith('[')) {
+    return null
+  }
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      Number.isFinite(Date.parse(parsed[0])) &&
+      typeof parsed[1] === 'string' &&
+      /^[A-Za-z0-9]{26}$/.test(parsed[1])
+    ) {
+      return [parsed[0], parsed[1]]
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function buildEventDiscoveryCursorCondition(after: string | null) {
+  const cursor = decodeEventCursor(after)
+  return cursor
+    ? sql`(${eventsTable.created_at}, ${eventsTable.id}) > (${cursor[0]}::timestamptz, ${cursor[1]}::char(26))`
+    : undefined
+}
+
 async function loadEventSourcePage(
   after: string | null,
   eventIds: string[] | null,
@@ -795,6 +834,7 @@ async function loadEventSourcePage(
   const events = await db
     .select({
       id: eventsTable.id,
+      createdAt: sql<string>`${eventsTable.created_at}::text`,
       title: eventsTable.title,
     })
     .from(eventsTable)
@@ -802,18 +842,22 @@ async function loadEventSourcePage(
       and(
         ne(eventsTable.status, 'resolved'),
         isNull(eventsTable.resolved_at),
-        after ? gt(eventsTable.id, after) : undefined,
+        buildEventDiscoveryCursorCondition(after),
         eventIds === null ? undefined : inArray(eventsTable.id, eventIds),
       ),
     )
-    .orderBy(asc(eventsTable.id))
+    .orderBy(asc(eventsTable.created_at), asc(eventsTable.id))
     .limit(DISCOVERY_SCAN_PAGE_SIZE)
 
   return {
     rawCount: events.length,
-    lastId: events.at(-1)?.id ?? null,
+    lastId: events.length ? encodeEventCursor(events.at(-1)!) : null,
     sourceRows: events
-      .map((row) => ({ id: row.id, title: typeof row.title === 'string' ? row.title.trim() : '' }))
+      .map((row) => ({
+        cursor: encodeEventCursor(row),
+        id: row.id,
+        title: typeof row.title === 'string' ? row.title.trim() : '',
+      }))
       .filter((row) => row.title.length > 0),
   }
 }
@@ -825,6 +869,7 @@ async function loadEventRulesSourcePage(
   const events = await db
     .select({
       id: eventsTable.id,
+      createdAt: sql<string>`${eventsTable.created_at}::text`,
       rules: eventsTable.rules,
     })
     .from(eventsTable)
@@ -833,18 +878,22 @@ async function loadEventRulesSourcePage(
         ne(eventsTable.status, 'resolved'),
         isNull(eventsTable.resolved_at),
         sql`NULLIF(TRIM(COALESCE(${eventsTable.rules}, '')), '') IS NOT NULL`,
-        after ? gt(eventsTable.id, after) : undefined,
+        buildEventDiscoveryCursorCondition(after),
         eventIds === null ? undefined : inArray(eventsTable.id, eventIds),
       ),
     )
-    .orderBy(asc(eventsTable.id))
+    .orderBy(asc(eventsTable.created_at), asc(eventsTable.id))
     .limit(DISCOVERY_SCAN_PAGE_SIZE)
 
   return {
     rawCount: events.length,
-    lastId: events.at(-1)?.id ?? null,
+    lastId: events.length ? encodeEventCursor(events.at(-1)!) : null,
     sourceRows: events
-      .map((row) => ({ id: row.id, rules: typeof row.rules === 'string' ? row.rules.trim() : '' }))
+      .map((row) => ({
+        cursor: encodeEventCursor(row),
+        id: row.id,
+        rules: typeof row.rules === 'string' ? row.rules.trim() : '',
+      }))
       .filter((row) => Boolean(row.rules)),
   }
 }
