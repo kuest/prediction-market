@@ -6,7 +6,7 @@ import {
 import resolveSiteUrl from '@/lib/site-url'
 import { isNonDefaultLocale } from '@/lib/translations/jobs'
 
-export async function triggerTranslationEnqueue(): Promise<void> {
+export async function triggerTranslationEnqueue(eventIds: string[] = []): Promise<void> {
   const cronSecret = process.env.CRON_SECRET?.trim()
   if (!cronSecret) {
     return
@@ -26,7 +26,11 @@ export async function triggerTranslationEnqueue(): Promise<void> {
       ...process.env,
       VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_URL?.trim() || process.env.VERCEL_PROJECT_PRODUCTION_URL,
     })
-    const response = await fetch(new URL('/api/sync/translations/enqueue', baseUrl), {
+    const url = new URL('/api/sync/translations/enqueue', baseUrl)
+    if (eventIds.length > 0) {
+      url.searchParams.set('event_ids', [...new Set(eventIds)].slice(0, 100).join(','))
+    }
+    const response = await fetch(url, {
       headers: { Authorization: `Bearer ${cronSecret}` },
       cache: 'no-store',
       signal: AbortSignal.timeout(25_000),

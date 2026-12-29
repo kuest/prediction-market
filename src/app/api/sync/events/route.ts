@@ -544,7 +544,7 @@ async function syncMarkets(
   let processedCount = 0
   let skippedCreatorCount = 0
   let skippedExpiredCount = 0
-  let translationSourceChanged = false
+  const eventsNeedingTranslation = new Set<string>()
   let initialScanExhausted = false
   const errors: { conditionId: string; error: string }[] = []
   let timeLimitReached = false
@@ -657,7 +657,11 @@ async function syncMarkets(
           console.log(`⌛ Skipped expired market: ${condition.id}`)
           continue
         }
-        translationSourceChanged ||= processResult.translationSourceChanged
+        if (processResult.translationSourceChanged) {
+          for (const eventId of processResult.eventIdsForStatusUpdate) {
+            eventsNeedingTranslation.add(eventId)
+          }
+        }
         for (const eventId of processResult.eventIdsForStatusUpdate) {
           eventIdsNeedingStatusUpdate.add(eventId)
         }
@@ -750,10 +754,10 @@ async function syncMarkets(
 
   // Keep room for this sync request to finish; the discovery cron covers skipped triggers.
   if (
-    translationSourceChanged &&
+    eventsNeedingTranslation.size > 0 &&
     Date.now() - requestStartedAt < SYNC_HARD_DEADLINE_MS - TRANSLATION_TRIGGER_RESERVE_MS
   ) {
-    await triggerTranslationEnqueue()
+    await triggerTranslationEnqueue([...eventsNeedingTranslation])
   }
 
   return {

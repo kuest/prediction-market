@@ -158,6 +158,7 @@ interface PendingTagTranslationJob {
 }
 
 interface PendingEventRulesTranslationJob {
+  eventTitle: string
   kind: typeof EVENT_RULES_TRANSLATION_JOB_TYPE
   claimed: TranslationJobRow
   identity: JobIdentity
@@ -517,7 +518,7 @@ async function scheduleRetry(job: TranslationJobRow, rawError: unknown): Promise
 
 async function loadEventSourcesMap(eventIds: string[]) {
   const uniqueIds = [...new Set(eventIds)]
-  const map = new Map<string, { resolved: boolean; title: string; rules: string | null }>()
+  const map = new Map<string, { resolved: boolean; title: string; originalTitle: string; rules: string | null }>()
   if (uniqueIds.length === 0) {
     return map
   }
@@ -541,6 +542,7 @@ async function loadEventSourcesMap(eventIds: string[]) {
     map.set(row.id, {
       resolved: row.status === 'resolved' || row.resolved_at !== null,
       title,
+      originalTitle: row.title,
       rules: typeof row.rules === 'string' && row.rules.trim() ? row.rules.trim() : null,
     })
   }
@@ -673,23 +675,15 @@ async function upsertAutoEventTranslation(
 
 async function upsertAutoEventRulesTranslation(
   eventId: string,
+  eventTitle: string,
   locale: NonDefaultLocale,
   rules: string,
   sourceHash: string,
 ) {
-  const eventRows = await db
-    .select({ title: eventsTable.title })
-    .from(eventsTable)
-    .where(eq(eventsTable.id, eventId))
-    .limit(1)
-  const event = eventRows[0]
-  if (!event) {
-    throw new Error(`Event ${eventId} not found`)
-  }
   const payload = {
     event_id: eventId,
     locale,
-    title: event.title,
+    title: eventTitle,
     source_hash: '',
     is_manual: false,
     rules,
@@ -1001,6 +995,7 @@ async function processPendingLocaleTranslationJobs(
       if (pendingJob.kind === EVENT_RULES_TRANSLATION_JOB_TYPE) {
         await upsertAutoEventRulesTranslation(
           pendingJob.eventId,
+          pendingJob.eventTitle,
           pendingJob.locale,
           translatedText,
           pendingJob.sourceHash,
@@ -1181,6 +1176,7 @@ async function preparePendingTranslationJobs(
         }
         pendingJobs.push({
           kind: EVENT_RULES_TRANSLATION_JOB_TYPE,
+          eventTitle: eventSource.originalTitle,
           claimed: claimedJob.claimed,
           identity: claimedJob.identity,
           eventId: claimedJob.payload.event_id,
