@@ -75,12 +75,12 @@ describe('cached metadata and chart diagnostics', () => {
     expect(mocks.cacheLife).not.toHaveBeenCalled()
   })
 
-  it('lets transient title and ordinary route failures recover with a short policy', async () => {
+  it('does not cache a transient title failure and preserves confirmed missing route policy', async () => {
     mocks.select.mockImplementationOnce(() => {
       throw new Error('Database unavailable')
     })
     expect((await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).error).toBeString()
-    expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    expect(mocks.cacheLife).not.toHaveBeenCalled()
     mocks.select.mockReturnValueOnce(queryResult([]))
     expect((await EventRepository.getEventRouteBySlug(event.slug)).data).toBeNull()
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
@@ -131,6 +131,7 @@ describe('cached metadata and chart diagnostics', () => {
             code: 'ERR_POSTGRES_SERVER_ERROR',
             sqlstate: '57014',
             category: 'timeout',
+            bunVersion: process.versions.bun,
           },
         ],
       ])

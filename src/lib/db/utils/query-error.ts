@@ -38,5 +38,6 @@ export function logDatabaseQueryError(error: unknown, operation: string, duratio
     code,
     sqlstate,
     category,
+    bunVersion: process.versions.bun,
   })
 }

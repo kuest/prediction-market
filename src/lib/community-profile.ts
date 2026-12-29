@@ -52,14 +52,44 @@ async function fetchCommunityProfile(url: URL, signal?: AbortSignal) {
     signal,
   })
 
-  if (response.status === 404) {
+  if (response.status === 404 || response.status === 204) {
     return null
   }
   if (!response.ok) {
     throw new Error('Failed to load community profile.')
   }
 
-  return (await response.json()) as CommunityProfile
+  const body = await response.text()
+  if (!body.trim()) {
+    throw new Error('Empty community profile response.')
+  }
+
+  let profile: unknown
+  try {
+    profile = JSON.parse(body)
+  } catch {
+    throw new Error('Invalid community profile response.')
+  }
+
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('Invalid community profile response.')
+  }
+
+  const fields = profile as Record<string, unknown>
+  for (const field of ['id', 'address', 'username', 'avatar_url', 'deposit_wallet_address', 'created_at']) {
+    if (fields[field] != null && typeof fields[field] !== 'string') {
+      throw new Error('Invalid community profile response.')
+    }
+  }
+  if (
+    !['id', 'address', 'username', 'deposit_wallet_address'].some((field) => {
+      const value = fields[field]
+      return typeof value === 'string' && value.trim().length > 0
+    })
+  ) {
+    throw new Error('Invalid community profile response.')
+  }
+  return profile as CommunityProfile
 }
 
 export async function updateCommunityProfile({

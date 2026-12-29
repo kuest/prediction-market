@@ -12,6 +12,7 @@ import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
 import { getEventPageCacheLife } from '@/lib/event-page-cache'
 import { getEventRouteBySlug, loadEventPagePublicContentData } from '@/lib/event-page-data'
+import { createEventPageReadTracker } from '@/lib/event-page-read-tracker'
 import { resolveEventBasePath, resolveEventPagePath } from '@/lib/events-routing'
 import {
   getPublicShellStaticParams,
@@ -50,10 +51,11 @@ async function CachedEventPageContent({ slug }: { slug: string }) {
   cacheTag(cacheTags.event(slug))
 
   // Avoid a route lookup waterfall; missing events stop before external price hydration.
+  const track = createEventPageReadTracker()
   const [eventPageData, runtimeTheme] = await Promise.all([
     loadEventPagePublicContentData(slug, locale),
-    loadRuntimeThemeState(),
-    getEventRouteBySlug(slug).then(function validateEventRoute(eventRoute) {
+    track('runtime-theme', loadRuntimeThemeState),
+    track('event-route', () => getEventRouteBySlug(slug)).then(function validateEventRoute(eventRoute) {
       if (!eventRoute) {
         notFound()
       }

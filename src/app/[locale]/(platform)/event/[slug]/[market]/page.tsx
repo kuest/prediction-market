@@ -12,6 +12,7 @@ import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
 import { getEventPageCacheLife } from '@/lib/event-page-cache'
 import { getEventRouteBySlug, loadEventPagePublicContentData } from '@/lib/event-page-data'
+import { createEventPageReadTracker } from '@/lib/event-page-read-tracker'
 import { isRedundantSettledUpDownMarket, resolveEventMarketPath, resolveEventPagePath } from '@/lib/events-routing'
 import {
   getPublicShellStaticParams,
@@ -48,7 +49,8 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
   const locale = await getRootLocale()
   cacheTag(cacheTags.event(slug))
 
-  const eventRoute = await getEventRouteBySlug(slug, market)
+  const track = createEventPageReadTracker()
+  const eventRoute = await track('event-route', () => getEventRouteBySlug(slug, market))
   if (!eventRoute) {
     cacheLife(getEventPageCacheLife())
     notFound()
@@ -69,7 +71,7 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
 
   const [eventPageData, runtimeTheme] = await Promise.all([
     loadEventPagePublicContentData(slug, locale),
-    loadRuntimeThemeState(),
+    track('runtime-theme', loadRuntimeThemeState),
   ])
 
   if (!eventPageData) {

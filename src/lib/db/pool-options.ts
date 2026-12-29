@@ -21,6 +21,6 @@ export function resolveDatabasePoolOptions(env: NodeJS.ProcessEnv, url: string) 
     ...(max !== undefined && { max }),
     prepare: false,
     connectionTimeout: 10,
-    idleTimeout: env.VERCEL_ENV ? 10 : 20,
+    idleTimeout: 20,
   }
 }
