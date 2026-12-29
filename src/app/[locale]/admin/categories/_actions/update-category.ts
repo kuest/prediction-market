@@ -99,6 +99,7 @@ export async function updateCategoryAction(
     revalidatePath('/[locale]/event/[slug]', 'page')
     revalidatePath('/[locale]/event/[slug]/[market]', 'page')
     updateTag(cacheTags.adminCategories)
+    updateTag(cacheTags.mainTagStructure)
     updateTag(cacheTags.eventsList)
     if (normalizedInput.hide_events !== undefined) {
       updateTag(cacheTags.seriesEventsVisibility)

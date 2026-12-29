@@ -26,8 +26,8 @@ void mock.module('@/i18n/navigation', () => ({
   ),
 }))
 
-void mock.module('@/app/[locale]/(platform)/_providers/PlatformNavigationProvider', () => ({
-  usePlatformNavigationData: mocks.usePlatformNavigationData,
+void mock.module('@/hooks/usePlatformSearchNavigation', () => ({
+  usePlatformSearchNavigation: () => mocks.usePlatformNavigationData().tags,
 }))
 
 void mock.module('@/components/EventIconImage', () => ({

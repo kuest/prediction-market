@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, like, lte, or, sql } from 'drizzle-orm'
+import { revalidateTag } from 'next/cache'
 import { createHash } from 'node:crypto'
 
 import type { NonDefaultLocale } from '@/i18n/locales'
@@ -16,6 +17,7 @@ import {
 import { LOCALE_LABELS } from '@/i18n/locales'
 import { loadOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
 import { requestOpenRouterCompletion } from '@/lib/ai/openrouter'
+import { cacheTags } from '@/lib/cache-tags'
 import {
   event_translations as eventTranslationsTable,
   events as eventsTable,
@@ -717,7 +719,7 @@ async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale,
     is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(tagTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -725,6 +727,12 @@ async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale,
       set: payload,
       setWhere: eq(tagTranslationsTable.is_manual, false),
     })
+    .returning({ tag_id: tagTranslationsTable.tag_id })
+
+  if (affectedRows.length > 0) {
+    revalidateTag(cacheTags.mainTags(locale), { expire: 0 })
+    revalidateTag(cacheTags.mainTagName(tagId, locale), { expire: 0 })
+  }
 }
 function extractJsonObject(raw: string) {
   const trimmed = raw.trim()

@@ -30,6 +30,9 @@ export const cacheTags = {
   adminCategories: 'admin:categories',
   /** Per-locale main navigation tags. */
   mainTags: (locale: string) => `main-tags:${locale}`,
+  mainTagStructure: 'main-tags:structure',
+  mainTagName: (tagId: number, locale: string) => `main-tag-name:${tagId}:${locale}`,
+  mainTagCounts: 'main-tags:counts',
   /** Site settings (admin-edited identity, branding, integrations). */
   settings: 'settings',
   /** Localized Terms of Use content. */

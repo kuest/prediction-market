@@ -7,6 +7,10 @@ const mocks = hoisted(() => ({
   listHomeEventsPage: mock(),
 }))
 
+void mock.module('@/lib/platform-layout-navigation', () => ({
+  loadPlatformNavigation: mock().mockResolvedValue({ tags: [], childParentMap: {} }),
+}))
+
 void mock.module('@/lib/home-events-page', () => ({
   listHomeEventsPage: (...args: any[]) => mocks.listHomeEventsPage(...args),
 }))

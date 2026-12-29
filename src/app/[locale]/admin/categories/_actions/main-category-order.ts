@@ -31,6 +31,7 @@ export interface UpdateMainCategoryOrderResult {
 function revalidateCategoryCaches(userId: string) {
   revalidatePath('/[locale]/admin/categories', 'page')
   updateTag(cacheTags.adminCategories)
+  updateTag(cacheTags.mainTagStructure)
   updateTag(cacheTags.eventsList)
   updateTag(cacheTags.events(userId))
 

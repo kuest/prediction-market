@@ -3017,6 +3017,7 @@ async function processNormalizedTags(eventId: string, normalizedTagBySlug: Map<s
   }
 
   let changed = false
+  let promotedMainTag = false
   for (const tag of existingTags) {
     const normalizedTag = normalizedTagBySlug.get(tag.slug)
     if (!normalizedTag?.isMainCategory || tag.is_main_category === true) {
@@ -3035,9 +3036,14 @@ async function processNormalizedTags(eventId: string, normalizedTagBySlug: Map<s
         })
         .where(eq(tagsTable.slug, tag.slug))
       changed = true
+      promotedMainTag = true
     } catch (updateTagError) {
       console.error(`Failed to promote main tag ${tag.slug} for event ${eventId}:`, updateTagError)
     }
+  }
+
+  if (promotedMainTag) {
+    revalidateTag(cacheTags.mainTagStructure, { expire: 0 })
   }
 
   const rowsToInsert = slugs
@@ -3069,6 +3075,9 @@ async function processNormalizedTags(eventId: string, normalizedTagBySlug: Map<s
       return changed
     }
     changed = insertedTags.length > 0 || changed
+    if (insertedTags.some((tag) => normalizedTagBySlug.get(tag.slug)?.isMainCategory)) {
+      revalidateTag(cacheTags.mainTagStructure, { expire: 0 })
+    }
 
     for (const tag of insertedTags) {
       if (typeof tag.slug === 'string' && typeof tag.id === 'number') {
