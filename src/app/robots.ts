@@ -11,7 +11,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   return {
     rules: [
       {
-        userAgent: 'GPTBot',
+        userAgent: ['GPTBot', 'ClaudeBot'],
         disallow: '/',
       },
       {
