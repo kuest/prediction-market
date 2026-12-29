@@ -218,6 +218,24 @@ describe('sync events route', () => {
     )
   })
 
+  it('isolates fallback icon paths by event owner, exact slug and condition identity', async () => {
+    const { buildEventIconStoragePath, buildMarketIconStoragePath } = await import('@/app/api/sync/events/route')
+    const reference = 'https://example.com/icon.png'
+    const creator = '0xabcdef0000000000000000000000000000000001'
+    const anotherCreator = '0xabcdef0000000000000000000000000000000002'
+    const path = buildEventIconStoragePath(reference, creator, 'Event title')
+    expect(path).toStartWith('events/icons/')
+    expect(path).toBe(buildEventIconStoragePath(reference, creator.toUpperCase(), 'Event title'))
+    expect(path).not.toBe(buildEventIconStoragePath(reference, creator, 'event-title'))
+    expect(path).not.toBe(buildEventIconStoragePath(reference, anotherCreator, 'Event title'))
+    expect(buildMarketIconStoragePath(reference, 'condition-a')).not.toBe(
+      buildMarketIconStoragePath(reference, 'condition-b'),
+    )
+    const assetId = 'A'.repeat(43)
+    expect(buildEventIconStoragePath(assetId, creator, 'Event title')).toBe(`icons/source/${assetId}.png`)
+    expect(buildMarketIconStoragePath(assetId, 'condition-a')).toBe(`icons/source/${assetId}.png`)
+  })
+
   it('reuses sports source payload when partial incoming identity resolves to the same source', async () => {
     const { mergeSportsSourceFieldsWithExisting } = await import('@/app/api/sync/events/route')
 
@@ -441,7 +459,13 @@ describe('sync events route', () => {
     'previous-good',
     'previous-page',
     'malformed',
+    'creator-mismatch',
+    'creator-unknown',
+    'creator-case',
+    'creator-race',
   ])('invalidates a resolved event for changed data or a partial failure (%s)', async (change) => {
+    const rejectedOwner = change === 'creator-mismatch' || change === 'creator-unknown'
+    const ownerRace = change === 'creator-race'
     const createdAt = '1785758300'
     const updatedAt = '1785758400'
     const creator = '0xabcdef0000000000000000000000000000000001'
@@ -449,7 +473,7 @@ describe('sync events route', () => {
     const moved = change === 'moved-failure' || change === 'hidden-failure'
     const priorGood = change === 'previous-good' || change === 'previous-page'
     const seriesFailure = change === 'series-failure'
-    const failed = moved || priorGood || change === 'partial-failure' || seriesFailure
+    const failed = moved || priorGood || change === 'partial-failure' || seriesFailure || ownerRace
     const metadata = {
       ...(change === 'hidden-failure' ? { archived: true } : {}),
       name: 'Bitcoin up or down',
@@ -459,7 +483,14 @@ describe('sync events route', () => {
         title: change === 'malformed' ? '' : 'Bitcoin up or down',
         slug: 'btc-15m',
         ...(seriesFailure ? { series_slug: 'new-series', league: 'NBA' } : {}),
+        ...(rejectedOwner ? { icon: 'https://example.com/event.png' } : {}),
       },
+      ...(rejectedOwner
+        ? {
+            icon: 'https://example.com/market.png',
+            sports: { event: { teams: [{ logo: 'https://example.com/team.png' }] } },
+          }
+        : {}),
     }
     const oldTimestamp = new Date(Number(createdAt) * 1000)
     const storedTimestamp = change === 'metadata-retry' ? new Date(Number(updatedAt) * 1000) : oldTimestamp
@@ -552,27 +583,40 @@ describe('sync events route', () => {
           },
         ]
       } else if ('start_date' in fields) {
-        rows = [
-          {
-            id: eventId,
-            title: metadata.event.title,
-            series_slug: seriesFailure ? 'old-series' : null,
-            created_at: oldTimestamp,
-            enable_neg_risk: false,
-            neg_risk_augmented: false,
-            neg_risk: false,
-          },
-        ]
+        rows = ownerRace
+          ? []
+          : [
+              {
+                id: eventId,
+                title: rejectedOwner ? 'Original event title' : metadata.event.title,
+                creator:
+                  change === 'creator-mismatch'
+                    ? '0x2222222222222222222222222222222222222222'
+                    : change === 'creator-unknown'
+                      ? null
+                      : change === 'creator-case'
+                        ? creator.toUpperCase()
+                        : creator,
+                series_slug: seriesFailure ? 'old-series' : null,
+                created_at: oldTimestamp,
+                enable_neg_risk: false,
+                neg_risk_augmented: false,
+                neg_risk: false,
+              },
+            ]
       } else if ('polymarket_condition_id' in fields) {
-        rows = [
-          {
-            condition_id: syncingGood ? 'good-condition' : 'condition',
-            event_id: moved ? 'old-event-id' : eventId,
-            is_resolved: true,
-            metadata: JSON.stringify(storedMetadata),
-            updated_at: storedTimestamp,
-          },
-        ]
+        rows =
+          rejectedOwner || ownerRace
+            ? []
+            : [
+                {
+                  condition_id: syncingGood ? 'good-condition' : 'condition',
+                  event_id: moved ? 'old-event-id' : eventId,
+                  is_resolved: true,
+                  metadata: JSON.stringify(storedMetadata),
+                  updated_at: storedTimestamp,
+                },
+              ]
       } else if ('isPolymarketMirror' in fields) {
         rows = [{ isPolymarketMirror: false }]
       } else if ('is_hidden' in fields) {
@@ -581,7 +625,12 @@ describe('sync events route', () => {
       return {
         from: () => ({
           where: (where: SQL) => {
-            const params = dialect.sqlToQuery(where).params
+            const query = dialect.sqlToQuery(where)
+            const params = query.params
+            if (ownerRace && Object.keys(fields).join() === 'id' && params.includes('btc-15m')) {
+              expect(query.sql).toContain('lower("events"."creator")')
+              expect(params).toContain(creator)
+            }
             const selected = allEvents.filter(({ id }) => params.includes(id))
             if ('resolved_at' in fields) {
               rows = selected.map(({ id }) => ({ id, status: 'resolved', resolved_at: oldTimestamp }))
@@ -611,18 +660,23 @@ describe('sync events route', () => {
         }
       }),
     )
-    mocks.insert.mockImplementation((table) => ({
-      values: () => ({
-        onConflictDoUpdate: ({ setWhere }: { setWhere: SQL }) => {
-          const tableName = getTableName(table)
-          upserts.push({ table: tableName, setWhere })
-          if (seriesFailure && tableName === 'event_sports') {
-            throw new Error('Failed to synchronize event sports metadata')
-          }
-          return { returning: async () => (tableName === changedTables[change] ? [{ id: 'condition' }] : []) }
-        },
-      }),
-    }))
+    mocks.insert.mockImplementation((table) => {
+      if (ownerRace && getTableName(table) === 'events') {
+        throw new Error('Duplicate event slug')
+      }
+      return {
+        values: () => ({
+          onConflictDoUpdate: ({ setWhere }: { setWhere: SQL }) => {
+            const tableName = getTableName(table)
+            upserts.push({ table: tableName, setWhere })
+            if (seriesFailure && tableName === 'event_sports') {
+              throw new Error('Failed to synchronize event sports metadata')
+            }
+            return { returning: async () => (tableName === changedTables[change] ? [{ id: 'condition' }] : []) }
+          },
+        }),
+      }
+    })
     mocks.transaction.mockImplementation(async (callback) =>
       callback({ select: mocks.select, insert: mocks.insert, update: mocks.update }),
     )
@@ -637,22 +691,26 @@ describe('sync events route', () => {
     const body = await response.json()
     if (failed) {
       expect(body.error).toContain(
-        seriesFailure
-          ? 'Failed to synchronize event sports metadata'
-          : change === 'hidden-failure'
-            ? 'Failed to atomically synchronize market'
-            : 'Failed to read payout',
+        ownerRace
+          ? 'Duplicate event slug'
+          : seriesFailure
+            ? 'Failed to synchronize event sports metadata'
+            : change === 'hidden-failure'
+              ? 'Failed to atomically synchronize market'
+              : 'Failed to read payout',
       )
     } else {
-      expect(body).toMatchObject(change === 'malformed' ? { processed: 0, errors: 1 } : { processed: 1, errors: 0 })
+      expect(body).toMatchObject(
+        change === 'malformed' || rejectedOwner ? { processed: 0, errors: 1 } : { processed: 1, errors: 0 },
+      )
     }
     expect(upserts.map(({ table }) => table)).toEqual(
-      change === 'malformed'
+      change === 'malformed' || rejectedOwner
         ? []
         : [
             ...(priorGood ? ['markets', 'outcomes'] : []),
             ...(change === 'metadata-retry' ? [] : ['conditions']),
-            ...(seriesFailure ? ['event_sports'] : ['markets', 'outcomes']),
+            ...(ownerRace ? [] : seriesFailure ? ['event_sports'] : ['markets', 'outcomes']),
           ],
     )
     for (const { setWhere } of upserts) {
@@ -676,13 +734,20 @@ describe('sync events route', () => {
         expect.objectContaining({ cursor_updated_at: BigInt(updatedAt), cursor_id: 'condition' }),
       )
     }
-    if (change !== 'hidden-failure' && change !== 'malformed' && !seriesFailure) {
+    if (change !== 'hidden-failure' && change !== 'malformed' && !seriesFailure && !rejectedOwner && !ownerRace) {
       expect(mocks.syncPayouts).toHaveBeenCalledWith('condition')
     }
-    if (change === 'timestamp' || change === 'malformed') {
+    if (ownerRace) {
+      expect(mocks.revalidateTag).not.toHaveBeenCalledWith(cacheTags.event('btc-15m'), { expire: 0 })
+    } else if (change === 'timestamp' || change === 'creator-case' || change === 'malformed' || rejectedOwner) {
       expect(mocks.revalidateTag).not.toHaveBeenCalled()
     } else {
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('btc-15m'), { expire: 0 })
+    }
+    if (rejectedOwner) {
+      expect(updates).not.toContainEqual(expect.objectContaining({ title: metadata.event.title }))
+      expect(mocks.syncPayouts).not.toHaveBeenCalled()
+      expect(mocks.fetch).toHaveBeenCalledTimes(2)
     }
     if (moved) {
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('old-event'), { expire: 0 })
@@ -765,6 +830,74 @@ describe('sync events route', () => {
       cursor_updated_at: 1784548800n,
       cursor_id: `0x${'0'.repeat(64)}`,
     })
+  })
+
+  it('repairs missing event images only from conditions with the event creator', async () => {
+    const creator = '0xabcdef0000000000000000000000000000000001'
+    const foreignCreator = '0xabcdef0000000000000000000000000000000002'
+    const ownerAsset = 'A'.repeat(43)
+    const foreignAsset = 'B'.repeat(43)
+    const updates: unknown[] = []
+    const ownerEvent = { id: 'owned-event', slug: 'same-slug', creator }
+    stubEnv('SUPABASE_URL', 'https://storage.example')
+    stubEnv('SUPABASE_SECRET_KEY', 'fixture-only')
+    mocks.isCronAuthorized.mockReturnValue(true)
+    mocks.loadAllowedMarketCreatorWallets.mockResolvedValue({ data: [creator], error: null })
+    mocks.loadAutoDeployNewEventsEnabled.mockResolvedValue(false)
+    mocks.refreshAllowedMarketCreatorSiteSources.mockResolvedValue({ errors: [] })
+    mocks.fetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { conditions: [] } }) })
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    mocks.select.mockImplementation((fields: Record<string, unknown>) => {
+      let rows: unknown[] = []
+      if ('id' in fields && 'slug' in fields && 'creator' in fields) {
+        rows = [ownerEvent, { id: 'unknown-event', slug: 'legacy', creator: null }]
+      } else if ('event_id' in fields && 'condition_id' in fields && 'creator' in fields) {
+        rows = [
+          {
+            event_id: ownerEvent.id,
+            condition_id: 'foreign-condition',
+            creator: foreignCreator,
+            metadata: JSON.stringify({ event: { icon: foreignAsset } }),
+            updated_at: new Date('2026-08-03'),
+          },
+          {
+            event_id: ownerEvent.id,
+            condition_id: 'owner-condition',
+            creator: creator.toUpperCase(),
+            metadata: JSON.stringify({ event: { icon: ownerAsset } }),
+            updated_at: new Date('2026-08-02'),
+          },
+          {
+            event_id: 'unknown-event',
+            condition_id: 'unknown-condition',
+            creator,
+            metadata: JSON.stringify({ event: { icon: foreignAsset } }),
+            updated_at: new Date('2026-08-04'),
+          },
+        ]
+      }
+      function where() {
+        return Object.assign(Promise.resolve(rows), {
+          limit: async () => rows,
+          orderBy: () => ({ limit: async () => rows }),
+        })
+      }
+      return { from: () => ({ where, innerJoin: () => ({ where }) }) }
+    })
+    mocks.update.mockImplementation(() => makeUpdateChain([{ id: 'sync-row' }], (payload) => updates.push(payload)))
+    const { GET } = await import('@/app/api/sync/events/route')
+    const response = await GET(
+      new Request('https://example.com/api/sync/events', { headers: { authorization: 'Bearer cron-secret' } }),
+    )
+    expect(response.status).toBe(200)
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      `https://storage.example/storage/v1/object/public/kuest-assets/icons/source/${ownerAsset}.png`,
+      expect.objectContaining({ method: 'HEAD' }),
+    )
+    expect(updates).toContainEqual({ icon_url: `icons/source/${ownerAsset}.png` })
+    expect(updates).not.toContainEqual({ icon_url: `icons/source/${foreignAsset}.png` })
   })
 
   it('uses only the saved cursor after the initial sync', async () => {

@@ -2,6 +2,7 @@ import type { Table } from 'drizzle-orm'
 
 import { and, eq, getColumns, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { revalidateTag } from 'next/cache'
+import { createHash } from 'node:crypto'
 
 import type { SportsSourceCandidate } from '@/lib/sports-source'
 import type { SportsSourceProviderSettings } from '@/lib/sports-source/settings'
@@ -947,12 +948,20 @@ async function processMarket(
     }
   }
 
+  const existingEvent = await loadExistingEventBySlug(eventSlug).catch((error) => {
+    throw new RetryableMarketSyncError(`Failed to load event ${eventSlug}.`, error)
+  })
+  if (existingEvent && existingEvent.creator?.toLowerCase() !== market.creator.toLowerCase()) {
+    throw new Error(`Event slug ${eventSlug} belongs to a different or unknown creator.`)
+  }
+
   const affectedEventIds = new Set(existingMarket ? [existingMarket.event_id] : [])
   const affectedSeriesSlugs = new Set<string>()
   let eventResult: ProcessEventResult | undefined
   try {
     const conditionChanged = await processCondition(market, timestamps)
     eventResult = await processEvent(
+      existingEvent,
       metadata.event,
       metadata.sports?.event,
       metadata.sports?.market,
@@ -989,7 +998,9 @@ async function processMarket(
       const rows = await db
         .select({ id: eventsTable.id })
         .from(eventsTable)
-        .where(eq(eventsTable.slug, eventSlug))
+        .where(
+          and(eq(eventsTable.slug, eventSlug), sql`lower(${eventsTable.creator}) = ${market.creator.toLowerCase()}`),
+        )
         .limit(1)
         .catch(() => [])
       for (const row of rows) {
@@ -1186,7 +1197,36 @@ function resolveEventStartTimestamp(sportsEventData: any, sportsMarketData: any)
   )
 }
 
+async function loadExistingEventBySlug(eventSlug: string) {
+  const existingEventRows = await db
+    .select({
+      id: eventsTable.id,
+      creator: eventsTable.creator,
+      title: eventsTable.title,
+      start_date: eventsTable.start_date,
+      end_date: eventsTable.end_date,
+      created_at: eventsTable.created_at,
+      icon_url: eventsTable.icon_url,
+      additional_context: eventsTable.additional_context,
+      additional_context_updated_at: eventsTable.additional_context_updated_at,
+      enable_neg_risk: eventsTable.enable_neg_risk,
+      neg_risk_augmented: eventsTable.neg_risk_augmented,
+      neg_risk: eventsTable.neg_risk,
+      neg_risk_market_id: eventsTable.neg_risk_market_id,
+      series_slug: eventsTable.series_slug,
+      series_id: eventsTable.series_id,
+      series_recurrence: eventsTable.series_recurrence,
+      livestream_url: eventsTable.livestream_url,
+      is_polymarket_mirror: eventsTable.is_polymarket_mirror,
+    })
+    .from(eventsTable)
+    .where(eq(eventsTable.slug, eventSlug))
+    .limit(1)
+  return existingEventRows[0]
+}
+
 async function processEvent(
+  existingEvent: Awaited<ReturnType<typeof loadExistingEventBySlug>>,
   eventData: any,
   sportsEventData: any,
   sportsMarketData: any,
@@ -1285,30 +1325,6 @@ async function processEvent(
     ...(sportsTags ?? []),
   ])
   let normalizedSportsTeams = normalizeSportsTeamsField(sportsEventData?.teams)
-  const existingEventRows = await db
-    .select({
-      id: eventsTable.id,
-      title: eventsTable.title,
-      start_date: eventsTable.start_date,
-      end_date: eventsTable.end_date,
-      created_at: eventsTable.created_at,
-      icon_url: eventsTable.icon_url,
-      additional_context: eventsTable.additional_context,
-      additional_context_updated_at: eventsTable.additional_context_updated_at,
-      enable_neg_risk: eventsTable.enable_neg_risk,
-      neg_risk_augmented: eventsTable.neg_risk_augmented,
-      neg_risk: eventsTable.neg_risk,
-      neg_risk_market_id: eventsTable.neg_risk_market_id,
-      series_slug: eventsTable.series_slug,
-      series_id: eventsTable.series_id,
-      series_recurrence: eventsTable.series_recurrence,
-      livestream_url: eventsTable.livestream_url,
-      is_polymarket_mirror: eventsTable.is_polymarket_mirror,
-    })
-    .from(eventsTable)
-    .where(eq(eventsTable.slug, eventSlug))
-    .limit(1)
-  const existingEvent = existingEventRows[0]
   const seriesSlugChanged = (existingEvent?.series_slug ?? null) !== eventSeriesSlug
   if (seriesSlugChanged) {
     for (const slug of getSeriesSlugsForCacheInvalidation(existingEvent?.series_slug, eventSeriesSlug)) {
@@ -1411,10 +1427,7 @@ async function processEvent(
     const incomingEventIconReference = normalizeAssetReference(eventData.icon)
     const incomingEventStableIconReference = resolveStableAssetReference(eventData.icon)
     const incomingEventIconPath = incomingEventIconReference
-      ? buildCanonicalIconStoragePath(
-          incomingEventIconReference,
-          `events/icons/${normalizeStorageSlug(eventSlug, `${normalizedEventTitle}:${creatorAddress}`)}`,
-        )
+      ? buildEventIconStoragePath(incomingEventIconReference, creatorAddress, eventSlug)
       : null
     if (
       incomingEventIconReference &&
@@ -1579,10 +1592,9 @@ async function processEvent(
 
   let iconUrl: string | null = null
   if (eventData.icon) {
-    const eventIconSlug = normalizeStorageSlug(eventSlug, `${eventData.title ?? 'event'}:${creatorAddress}`)
     iconUrl = await downloadAndSaveImage(
       eventData.icon,
-      buildCanonicalIconStoragePath(eventData.icon, `events/icons/${eventIconSlug}`),
+      buildEventIconStoragePath(eventData.icon, creatorAddress, eventSlug),
     )
   }
 
@@ -1720,12 +1732,7 @@ async function processMarketData(
   const incomingUpdatedAtMs = Date.parse(timestamps.updatedAtIso)
   const existingUpdatedAtMs = existingMarket?.updated_at ? new Date(existingMarket.updated_at).getTime() : Number.NaN
   const marketIconReference = normalizeAssetReference(metadata.icon)
-  const marketIconPath = marketIconReference
-    ? buildCanonicalIconStoragePath(
-        marketIconReference,
-        `markets/icons/${normalizeStorageSlug(metadata.slug, market.id)}`,
-      )
-    : null
+  const marketIconPath = marketIconReference ? buildMarketIconStoragePath(marketIconReference, market.id) : null
   const shouldUseCanonicalMarketIcon = Boolean(
     marketIconReference &&
     marketIconPath &&
@@ -2141,7 +2148,6 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
       .select({
         condition_id: marketsTable.condition_id,
         event_id: marketsTable.event_id,
-        slug: marketsTable.slug,
         metadata: marketsTable.metadata,
       })
       .from(marketsTable)
@@ -2166,7 +2172,7 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
       attemptedCount += 1
 
       try {
-        const storagePath = `markets/icons/${normalizeStorageSlug(row.slug, row.condition_id)}`
+        const storagePath = buildMarketIconStoragePath(reference, row.condition_id)
         const storedPath = await downloadAndSaveImage(reference, storagePath, { timeoutMs })
         if (!storedPath) {
           continue
@@ -2196,7 +2202,6 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         .select({
           id: eventsTable.id,
           slug: eventsTable.slug,
-          title: eventsTable.title,
           creator: eventsTable.creator,
         })
         .from(eventsTable)
@@ -2204,7 +2209,10 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         .orderBy(sql`RANDOM()`)
         .limit(MISSING_IMAGE_REPAIR_SCAN_LIMIT)
 
-      const eventIds = missingEventRows.map((row) => row.id)
+      const eventCreators = new Map(
+        missingEventRows.flatMap((row) => (row.creator ? [[row.id, row.creator.toLowerCase()] as const] : [])),
+      )
+      const eventIds = [...eventCreators.keys()]
       const eventMarketRows =
         eventIds.length > 0
           ? await db
@@ -2213,12 +2221,17 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
                 condition_id: marketsTable.condition_id,
                 metadata: marketsTable.metadata,
                 updated_at: marketsTable.updated_at,
+                creator: conditionsTable.creator,
               })
               .from(marketsTable)
+              .innerJoin(conditionsTable, eq(conditionsTable.id, marketsTable.condition_id))
               .where(and(inArray(marketsTable.event_id, eventIds), isNotNull(marketsTable.metadata)))
           : []
       const latestEventIconById = new Map<string, { reference: string; updatedAtMs: number; conditionId: string }>()
       for (const row of eventMarketRows) {
+        if (!row.creator || row.creator.toLowerCase() !== eventCreators.get(row.event_id)) {
+          continue
+        }
         const reference = resolveStoredEventIconReference(row.metadata)
         if (!reference) {
           continue
@@ -2241,7 +2254,7 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         }
 
         const reference = latestEventIconById.get(row.id)?.reference
-        if (!reference) {
+        if (!reference || !row.creator) {
           continue
         }
 
@@ -2252,7 +2265,7 @@ async function repairMissingImageAssets(deadlineMs: number): Promise<{ repairedC
         attemptedCount += 1
 
         try {
-          const storagePath = `events/icons/${normalizeStorageSlug(row.slug, `${row.title}:${row.creator ?? ''}`)}`
+          const storagePath = buildEventIconStoragePath(reference, row.creator, row.slug)
           const storedPath = await downloadAndSaveImage(reference, storagePath, { timeoutMs })
           if (!storedPath) {
             continue
@@ -3518,6 +3531,18 @@ export function buildCanonicalIconStoragePath(assetReference: unknown, fallbackS
   return `icons/source/${encodeURIComponent(stableReference)}.png`
 }
 
+export function buildEventIconStoragePath(reference: unknown, creator: string, slug: string) {
+  const key = createHash('sha256')
+    .update(JSON.stringify([creator.toLowerCase(), slug]))
+    .digest('hex')
+  return buildCanonicalIconStoragePath(reference, `events/icons/${key}`)
+}
+
+export function buildMarketIconStoragePath(reference: unknown, conditionId: string) {
+  const key = createHash('sha256').update(conditionId.toLowerCase()).digest('hex')
+  return buildCanonicalIconStoragePath(reference, `markets/icons/${key}`)
+}
+
 async function persistSportsLogo(reference: string): Promise<string | null> {
   const cached = sportsLogoStorageCache.get(reference)
   if (cached) {
@@ -3655,23 +3680,6 @@ function hashStringToHex(value: string) {
     hash = Math.imul(hash, 16777619)
   }
   return (hash >>> 0).toString(16).padStart(8, '0')
-}
-
-function normalizeStorageSlug(value: unknown, fallbackSeed: string) {
-  const rawValue =
-    typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
-  const sanitized = rawValue
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-
-  if (sanitized) {
-    return sanitized
-  }
-
-  return `icon-${hashStringToHex(fallbackSeed || rawValue || 'fallback')}`
 }
 
 function normalizeIntegerField(value: unknown): number | null {
