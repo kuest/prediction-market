@@ -710,7 +710,7 @@ async function getCachedMainTagStructure(locale: SupportedLocale): Promise<{
         )
       : { data: new Map<number, string>(), error: queryError }
   const error = queryError ?? translationError
-  if (rows && rows.length <= 120 && locale !== DEFAULT_LOCALE) {
+  if (rows && rows.length > 0 && rows.length <= 120 && locale !== DEFAULT_LOCALE) {
     cacheTag(...rows.map((row) => cacheTags.mainTagName(row.id, locale)))
   }
 

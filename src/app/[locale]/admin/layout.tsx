@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 
-import { NextIntlClientProvider } from 'next-intl'
 import { getMessages } from 'next-intl/server'
 import { cacheTag } from 'next/cache'
 
@@ -9,6 +8,8 @@ import AdminHeader from '@/app/[locale]/admin/_components/AdminHeader'
 import AdminOnboardingSupportWidget from '@/app/[locale]/admin/_components/AdminOnboardingSupportWidget'
 import AdminSidebar from '@/app/[locale]/admin/_components/AdminSidebar'
 import CopyVersion from '@/app/[locale]/admin/_components/CopyVersion'
+import AdminMessagesProvider from '@/i18n/AdminMessagesProvider'
+import { selectAdminClientMessages } from '@/i18n/client-messages'
 import { getRootLocale } from '@/i18n/root-locale'
 import {
   getCompletedAdminOnboardingTasks,
@@ -47,7 +48,7 @@ export default async function AdminLayout({ children }: LayoutProps<'/[locale]/a
   const supportSettings = getKuestSupportSettings(settings)
 
   return (
-    <NextIntlClientProvider locale={locale} messages={messages}>
+    <AdminMessagesProvider messages={selectAdminClientMessages(messages)}>
       <AppKitProvider>
         <CommunityFollowsProvider>
           <PlatformViewerState />
@@ -68,6 +69,6 @@ export default async function AdminLayout({ children }: LayoutProps<'/[locale]/a
           )}
         </CommunityFollowsProvider>
       </AppKitProvider>
-    </NextIntlClientProvider>
+    </AdminMessagesProvider>
   )
 }

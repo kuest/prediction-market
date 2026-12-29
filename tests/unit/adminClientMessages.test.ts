@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { selectPublicClientMessages } from '@/i18n/client-messages'
+import { selectAdminClientMessages, selectPublicClientMessages } from '@/i18n/client-messages'
 
 import { collectAdminOnlyMessageIds } from '../../scripts/admin-message-ids'
 
@@ -38,4 +38,12 @@ it('keeps shared messages and admin components reachable from public routes', as
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('partitions the admin supplement without duplicating public or unknown messages', () => {
+  const messages = { private: 'Admin', shared: 'Both', unknown: 'New' }
+  const ids = new Set(['private'])
+  expect(selectAdminClientMessages(messages, ids)).toEqual({ private: 'Admin' })
+  expect({ ...selectPublicClientMessages(messages, ids), ...selectAdminClientMessages(messages, ids) }).toEqual(messages)
+  expect(selectAdminClientMessages(messages, new Set())).toEqual({})
 })

@@ -18,3 +18,10 @@ export function selectPublicClientMessages(
 ): AbstractIntlMessages {
   return Object.fromEntries(Object.entries(messages).filter(([id]) => !excludedIds.has(id)))
 }
+
+export function selectAdminClientMessages(
+  messages: AbstractIntlMessages,
+  excludedIds = adminOnlyIds,
+): AbstractIntlMessages {
+  return Object.fromEntries(Object.entries(messages).filter(([id]) => excludedIds.has(id)))
+}

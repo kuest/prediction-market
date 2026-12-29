@@ -29,8 +29,11 @@ export async function collectAdminOnlyMessageIds(root = process.cwd()): Promise<
   const sources = new Map(
     await Promise.all(sourcePaths.map(async (path) => [path, await readFile(path, 'utf8')] as const)),
   )
+  function sourcePath(path: string) {
+    return relative(root, path).replaceAll('\\', '/')
+  }
   function isAdmin(path: string) {
-    return relative(root, path).startsWith(ADMIN_ROOT)
+    return sourcePath(path).startsWith(ADMIN_ROOT)
   }
   const publicPaths = new Set(sourcePaths.filter((path) => !isAdmin(path)))
   for (const path of publicPaths) {
@@ -58,7 +61,7 @@ export async function collectAdminOnlyMessageIds(root = process.cwd()): Promise<
         if (argument?.type === 'StringLiteral') {
           imports.add(argument.value)
         } else if (!(
-          relative(root, path) === 'src/i18n/request.ts' &&
+          sourcePath(path) === 'src/i18n/request.ts' &&
           argument?.type === 'TemplateLiteral' &&
           argument.quasis?.[0]?.raw === './messages/' &&
           argument.quasis?.[1]?.raw === '.json' &&

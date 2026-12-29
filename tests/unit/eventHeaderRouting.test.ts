@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Event } from '@/types'
+
+import { resolveEventHeaderTaxonomy } from '@/lib/event-header-taxonomy'
 import { resolveEventHeaderSubcategoryHref } from '@/lib/event-header-routing'
 
 describe('event header routing', () => {
@@ -34,5 +37,27 @@ describe('event header routing', () => {
         subcategorySlug: 'Brazil',
       }),
     ).toBe('/politics/brazil')
+  })
+})
+
+describe('event header taxonomy', () => {
+  const event = {
+    tags: [
+      { slug: 'politics', name: 'Politics', isMainCategory: true },
+      { slug: 'bitcoin', name: 'Bitcoin', isMainCategory: false },
+      { slug: 'brazil', name: 'Brazil', isMainCategory: false },
+    ],
+  } as Event
+  const tags = [{ slug: 'politics', name: 'Politics', childs: [] }]
+
+  it('does not use a fallback belonging to a different category', () => {
+    expect(resolveEventHeaderTaxonomy({ event, tags, childParentMap: { bitcoin: 'crypto' } })?.subcategory).toBeNull()
+  })
+
+  it('uses only a fallback associated with the resolved main category', () => {
+    expect(resolveEventHeaderTaxonomy({ event, tags, childParentMap: { bitcoin: 'crypto', brazil: 'politics' } })?.subcategory).toEqual({
+      href: null,
+      label: 'Brazil',
+    })
   })
 })

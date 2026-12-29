@@ -1,9 +1,11 @@
 import { getExtracted } from 'next-intl/server'
-import { cacheLife } from 'next/cache'
+import { cacheLife, cacheTag } from 'next/cache'
 
 import type { SupportedLocale } from '@/i18n/locales'
 
+import { DEFAULT_LOCALE } from '@/i18n/locales'
 import { getRootLocale } from '@/i18n/root-locale'
+import { cacheTags } from '@/lib/cache-tags'
 import { hasDatabaseEnv } from '@/lib/db/env'
 import { TagRepository } from '@/lib/db/queries/tag'
 import { loadPlatformMainTags } from '@/lib/platform-main-tags'
@@ -13,6 +15,7 @@ import { deferPublicShellPrerenderIfNeeded } from '@/lib/public-shell-rendering'
 async function loadCachedPlatformNavigation(locale: SupportedLocale) {
   'use cache'
 
+  cacheTag(cacheTags.mainTags(locale), cacheTags.mainTagStructure, cacheTags.mainTagCounts)
   const [t, { data: mainTags, globalChilds }] = await Promise.all([
     getExtracted({ locale }),
     loadPlatformMainTags(locale),
@@ -34,7 +37,11 @@ export type PlatformLayoutNavigation = Awaited<ReturnType<typeof loadCachedPlatf
 async function loadCachedPlatformLayoutNavigation(locale: SupportedLocale): Promise<PlatformLayoutNavigation> {
   'use cache'
 
+  cacheTag(cacheTags.mainTagStructure)
   const [t, { data, error }] = await Promise.all([getExtracted({ locale }), TagRepository.getMainTagStructure(locale)])
+  if (data && data.length > 0 && data.length <= 120 && locale !== DEFAULT_LOCALE) {
+    cacheTag(...data.map(({ id }) => cacheTags.mainTagName(id, locale)))
+  }
   if (error || (data?.length ?? 0) > 120) {
     cacheLife({ stale: 300, revalidate: 300, expire: 3_600 })
   } else {

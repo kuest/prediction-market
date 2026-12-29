@@ -4,9 +4,12 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, mock } from 'bun:test'
 
 void mock.module('next-intl/server', () => ({ getMessages: mock(async () => ({ adminOnly: 'Admin message' })) }))
+void mock.module('@/i18n/client-messages', () => ({ selectAdminClientMessages: (messages: Record<string, string>) => messages }))
 void mock.module('next-intl', () => ({
+  useLocale: () => 'en',
+  useMessages: () => ({ shared: 'Shared message' }),
   NextIntlClientProvider: ({ children, messages }: { children: ReactNode; messages: Record<string, string> }) => (
-    <div data-testid="admin-intl-provider" data-admin-message={messages.adminOnly}>
+    <div data-testid="admin-intl-provider" data-admin-message={messages.adminOnly} data-shared-message={messages.shared}>
       {children}
     </div>
   ),
@@ -49,5 +52,6 @@ describe('admin users community follows provider', () => {
     expect(screen.getByTestId('community-follows-provider')).toContainElement(screen.getByText('Admin users content'))
     expect(screen.getByTestId('app-kit-provider')).toContainElement(screen.getByTestId('community-follows-provider'))
     expect(screen.getByTestId('admin-intl-provider')).toHaveAttribute('data-admin-message', 'Admin message')
+    expect(screen.getByTestId('admin-intl-provider')).toHaveAttribute('data-shared-message', 'Shared message')
   })
 })

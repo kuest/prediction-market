@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
+import { cacheTags } from '@/lib/cache-tags'
+
 import { hoisted, stubEnv, unstubAllEnvs } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -79,6 +81,7 @@ describe('platform layout navigation', () => {
       expect(mocks.getMainTags).not.toHaveBeenCalled()
       expect(mocks.getMainTagStructure).toHaveBeenCalledWith('en')
       expect(mocks.cacheLife).toHaveBeenCalledWith('max')
+      expect(mocks.cacheTag).toHaveBeenCalledWith(cacheTags.mainTagStructure)
     },
   )
 
@@ -132,6 +135,7 @@ describe('platform layout navigation', () => {
       { name: 'Bitcoin', slug: 'bitcoin', count: 1 },
     ])
     expect(mocks.getMainTags).toHaveBeenCalledWith('en')
+    expect(mocks.cacheTag).toHaveBeenCalledWith(cacheTags.mainTags('en'), cacheTags.mainTagStructure, cacheTags.mainTagCounts)
     expect(mocks.getMainTagStructure).not.toHaveBeenCalled()
   })
 

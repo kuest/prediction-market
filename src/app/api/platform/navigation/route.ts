@@ -7,7 +7,7 @@ import { buildPlatformNavigationTags } from '@/lib/platform-navigation'
 
 export async function GET(request: Request) {
   await connection()
-  const requestedLocale = new URL(request.url).searchParams.get('locale')
+  const requestedLocale = new URL(request.url).searchParams.get('locale')?.trim().toLowerCase()
   const locale = resolveSupportedLocale(requestedLocale)
   if (requestedLocale && !SUPPORTED_LOCALES.includes(requestedLocale as typeof locale)) {
     return NextResponse.json({ error: 'Unsupported locale' }, { status: 400 })
