@@ -508,11 +508,32 @@ async function createSyncResolutionCron(sql: ReservedSql, siteUrl: string, cronS
         WHERE market.is_resolved IS NOT TRUE
       )
       OR EXISTS (
+        SELECT 1 FROM public.subgraph_syncs
+        WHERE service_name = 'resolution_sync' AND subgraph_name = 'resolution'
+          AND status IN ('running', 'error')
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.jobs
+        WHERE job_type IN ('resolution_payout_reconciliation', 'resolution_event_finalization')
+          AND status = 'pending' AND available_at <= now()
+      )
+      OR EXISTS (
         SELECT 1
-        FROM public.outcomes AS outcome
-        JOIN public.conditions AS resolution_condition ON resolution_condition.id = outcome.condition_id
-        WHERE outcome.payout_value IS NULL
-          AND resolution_condition.resolution_price IS NOT NULL
+        FROM (
+          SELECT id AS condition_id FROM public.conditions
+          WHERE resolved IS TRUE AND resolution_price IS NULL
+          UNION ALL
+          SELECT condition_id FROM public.outcomes
+          WHERE payout_value IS NULL AND outcome_index IN (0, 1)
+        ) AS pending
+        JOIN public.conditions AS c ON c.id = pending.condition_id
+        JOIN public.markets AS m ON m.condition_id = c.id
+        WHERE c.resolved IS TRUE AND m.is_resolved IS TRUE
+          AND c.id ~ '^0x[0-9a-fA-F]{64}$'
+          AND EXISTS (SELECT 1 FROM public.allowed_market_creators a WHERE a.wallet_address = lower(c.creator))
+          AND EXISTS (SELECT 1 FROM public.outcomes o WHERE o.condition_id = c.id AND o.outcome_index = 0)
+          AND EXISTS (SELECT 1 FROM public.outcomes o WHERE o.condition_id = c.id AND o.outcome_index = 1)
+          AND NOT EXISTS (SELECT 1 FROM public.jobs j WHERE j.job_type = 'resolution_payout_reconciliation' AND j.dedupe_key = c.id)
       )`,
   })
 }

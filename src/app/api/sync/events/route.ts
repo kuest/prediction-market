@@ -829,23 +829,19 @@ async function getPnLCursorState(): Promise<PnLCursorState | null> {
 }
 
 async function updatePnLCursor(cursor: SyncCursor, initialCreationTimestamp: number | null) {
-  try {
-    const cursorPayload = {
-      cursor_updated_at: BigInt(cursor.updatedAt),
-      cursor_id: serializePnLCursorId(cursor.conditionId, initialCreationTimestamp),
-    }
+  const cursorPayload = {
+    cursor_updated_at: BigInt(cursor.updatedAt),
+    cursor_id: serializePnLCursorId(cursor.conditionId, initialCreationTimestamp),
+  }
 
-    const updatedRows = await db
-      .update(subgraph_syncs)
-      .set(cursorPayload)
-      .where(and(eq(subgraph_syncs.service_name, 'market_sync'), eq(subgraph_syncs.subgraph_name, 'pnl')))
-      .returning({ id: subgraph_syncs.id })
+  const updatedRows = await db
+    .update(subgraph_syncs)
+    .set(cursorPayload)
+    .where(and(eq(subgraph_syncs.service_name, 'market_sync'), eq(subgraph_syncs.subgraph_name, 'pnl')))
+    .returning({ id: subgraph_syncs.id })
 
-    if (updatedRows.length === 0) {
-      console.error('Failed to update market sync cursor: missing sync state row for market_sync/pnl')
-    }
-  } catch (error) {
-    console.error('Failed to update market sync cursor:', error)
+  if (updatedRows.length === 0) {
+    throw new Error('Failed to update market sync cursor: missing sync state row for market_sync/pnl')
   }
 }
 
