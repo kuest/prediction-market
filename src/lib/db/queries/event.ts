@@ -26,6 +26,7 @@ import type { NonDefaultLocale, SupportedLocale } from '@/i18n/locales'
 import type { AdminEventAttentionFilter } from '@/lib/admin-event-attention'
 import type { OutcomePrices } from '@/lib/clob-event-prices'
 import type { EventListSortBy, EventListStatusFilter } from '@/lib/event-list-filters'
+import type { HomeVisibleEventCandidate } from '@/lib/home-events'
 import type { SportsSlugResolver } from '@/lib/sports-slug-mapping'
 import type { SportsVertical } from '@/lib/sports-vertical'
 import type {
@@ -2224,6 +2225,161 @@ export const EventRepository = {
         error: null,
       }
     })
+  },
+
+  async listEventCandidates(
+    props: ListEventsProps,
+  ): Promise<QueryResult<HomeVisibleEventCandidate[]> & { updatedAt: number }> {
+    'use cache'
+    cacheTag(cacheTags.events(props.userId || 'guest'))
+    cacheTag(cacheTags.eventsList)
+
+    const result = await runQuery(async () => {
+      const { baseWhere, empty, sportsSlugResolver } = await buildEventListQueryContext(props)
+      if (empty) {
+        return { data: [], error: null }
+      }
+      const status = props.status ?? 'active'
+      let orderBy: SQL<unknown>[]
+      if (props.search?.trim() && !props.sortBy) {
+        orderBy = buildSearchEventOrderBy(status, {
+          hasAnyMarkets: buildHasAnyMarketsCondition(),
+          hasUnresolvedMarkets: buildHasUnresolvedMarketsCondition(),
+        })
+      } else if (status === 'resolved' && props.preferResolvedDateOrder && !props.sortBy) {
+        const resolvedDateOrder = sql<Date | null>`COALESCE(${events.resolved_at}, ${events.end_date})`
+        orderBy = [
+          asc(sql`CASE WHEN ${resolvedDateOrder} IS NULL THEN 1 ELSE 0 END`),
+          desc(resolvedDateOrder),
+          desc(events.created_at),
+          desc(events.updated_at),
+          desc(events.id),
+        ]
+      } else if ((props.tag === 'trending' && !props.sortBy) || props.sortBy === 'trending') {
+        orderBy = [desc(buildTrendingVolumeOrder()), desc(events.created_at)]
+      } else {
+        switch (props.sortBy) {
+          case 'volume_24h':
+            orderBy = [desc(buildVolume24hOrder()), desc(events.created_at)]
+            break
+          case 'volume':
+            orderBy = [desc(buildTotalVolumeOrder()), desc(events.created_at)]
+            break
+          case 'created_at':
+            orderBy = [desc(events.created_at)]
+            break
+          case 'end_date':
+            orderBy = buildEndingSoonOrderBy()
+            break
+          default:
+            orderBy = props.tag === 'new' ? [desc(events.created_at)] : [desc(events.id)]
+        }
+      }
+      const orderedIds = (
+        await db
+          .select({ id: events.id })
+          .from(events)
+          .where(baseWhere)
+          .orderBy(...orderBy)
+          .limit(normalizeEventListLimit(props.limit))
+          .offset(normalizeEventListOffset(props.offset))
+      ).map((row) => row.id)
+      if (!orderedIds.length) {
+        return { data: [], error: null }
+      }
+      const rows = await db.query.events.findMany({
+        where: {
+          RAW: (table) => mapEventColumnsToRelationAlias(and(baseWhere, inArray(table.id, orderedIds))!, table),
+        },
+        columns: {
+          id: true,
+          slug: true,
+          status: true,
+          series_slug: true,
+          start_date: true,
+          end_date: true,
+          created_at: true,
+          updated_at: true,
+        },
+        with: {
+          sports: {
+            columns: {
+              sports_event_id: true,
+              sports_event_slug: true,
+              sports_parent_event_id: true,
+              sports_series_slug: true,
+              sports_sport_slug: true,
+              sports_tags: true,
+            },
+          },
+          eventTags: {
+            columns: {},
+            with: { tag: { columns: { id: true, name: true, slug: true, is_main_category: true } } },
+          },
+          markets: {
+            columns: { is_resolved: true, end_time: true },
+            with: { condition: { columns: { resolved: true } } },
+          },
+        },
+      })
+      const tagIds = Array.from(
+        new Set(
+          rows.flatMap((row) =>
+            row.eventTags.map((et) => et.tag?.id).filter((id): id is number => typeof id === 'number'),
+          ),
+        ),
+      )
+      const [tagNames, chartSeries] = await Promise.all([
+        getLocalizedTagNamesById(tagIds, props.locale ?? DEFAULT_LOCALE),
+        getEnabledLiveChartSeriesSlugs(),
+      ])
+      const byId = new Map(
+        rows
+          .filter((row) => row.markets.length)
+          .map((row) => {
+            const tagRecords = row.eventTags
+              .map((et) => et.tag)
+              .filter((t): t is NonNullable<typeof t> => t !== null && Boolean(t.slug))
+              .map((t) => ({ ...t, name: tagNames.get(t.id) ?? t.name }))
+            const series = row.series_slug?.trim().toLowerCase()
+            const candidate: HomeVisibleEventCandidate = {
+              id: row.id,
+              slug: row.slug || '',
+              status: (row.status ?? 'draft') as Event['status'],
+              series_slug: row.series_slug,
+              start_date: row.start_date?.toISOString() ?? null,
+              end_date: row.end_date?.toISOString() ?? null,
+              created_at: row.created_at?.toISOString() ?? new Date().toISOString(),
+              updated_at: row.updated_at?.toISOString() ?? new Date().toISOString(),
+              sports_event_id: row.sports?.sports_event_id ?? null,
+              sports_event_slug: row.sports?.sports_event_slug ?? null,
+              sports_parent_event_id: toOptionalNumber(row.sports?.sports_parent_event_id),
+              sports_series_slug: row.sports?.sports_series_slug ?? null,
+              sports_sport_slug: resolveCanonicalSportsSportSlug(sportsSlugResolver, {
+                sportsSportSlug: row.sports?.sports_sport_slug ?? null,
+                sportsSeriesSlug: row.sports?.sports_series_slug ?? null,
+                sportsTags: toOptionalStringArray(row.sports?.sports_tags),
+              }),
+              has_live_chart: Boolean(series && chartSeries.has(series) && row.markets.length === 1),
+              main_tag: getEventMainTag(tagRecords),
+              tags: tagRecords.map((t) => ({ slug: t.slug })),
+              markets: row.markets.map((m) => ({
+                is_resolved: Boolean(m.is_resolved),
+                end_time: m.end_time?.toISOString() ?? null,
+                condition: m.condition,
+              })),
+            }
+            return [row.id, candidate] as const
+          }),
+      )
+      return {
+        data: orderedIds
+          .map((id) => byId.get(id))
+          .filter((candidate): candidate is HomeVisibleEventCandidate => Boolean(candidate)),
+        error: null,
+      }
+    })
+    return { ...result, updatedAt: result.error ? 0 : Date.now() }
   },
 
   async listEvents({
