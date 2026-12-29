@@ -8,7 +8,6 @@ import EventStructuredData from '@/components/seo/EventStructuredData'
 import { permanentRedirect, redirect } from '@/i18n/navigation'
 import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
-import { isEventAliasCandidate } from '@/lib/event-alias-redirect'
 import { buildTranslatedEventFaqItems } from '@/lib/event-faq-server'
 import { buildEventPageMetadata } from '@/lib/event-open-graph'
 import { getEventPageCacheLife } from '@/lib/event-page-cache'
@@ -49,42 +48,44 @@ async function CachedEventMarketPageContent({ slug, market }: { slug: string; ma
   const locale = await getRootLocale()
   cacheTag(cacheTags.event(slug))
 
-  const route = getEventRouteBySlug(slug)
-  if (slug === market && !isEventAliasCandidate(slug)) {
-    const eventRoute = await route
-    if (!eventRoute) {
-      notFound()
-    }
-    if (isRedundantSettledUpDownMarket(eventRoute, market)) {
-      cacheLife('max')
-      permanentRedirect({ href: resolveEventPagePath(eventRoute), locale })
-    }
+  const eventRoute = await getEventRouteBySlug(slug, market)
+  if (!eventRoute) {
+    cacheLife(getEventPageCacheLife())
+    notFound()
+  }
+  if (isRedundantSettledUpDownMarket(eventRoute, market)) {
+    cacheLife('max')
+    permanentRedirect({ href: resolveEventPagePath(eventRoute), locale })
+  }
+  if (eventRoute.market_exists === false) {
+    cacheLife(getEventPageCacheLife())
+    notFound()
+  }
+  const canonicalPath = resolveEventMarketPath(eventRoute, market)
+  const legacyPath = `/event/${eventRoute.slug}/${market}`
+  if (canonicalPath !== legacyPath) {
+    redirect({ href: canonicalPath, locale })
   }
 
   const [eventPageData, runtimeTheme] = await Promise.all([
     loadEventPagePublicContentData(slug, locale),
     loadRuntimeThemeState(),
-    route.then(function validateEventRoute(eventRoute) {
-      if (!eventRoute) {
-        notFound()
-      }
-
-      const canonicalPath = resolveEventMarketPath(eventRoute, market)
-      const legacyPath = `/event/${eventRoute.slug}/${market}`
-      if (canonicalPath !== legacyPath) {
-        redirect({
-          href: canonicalPath,
-          locale,
-        })
-      }
-    }),
   ])
+
+  if (!eventPageData) {
+    cacheLife(getEventPageCacheLife())
+    notFound()
+  }
+  if (!eventPageData.event.markets.some((candidate) => candidate.slug === market)) {
+    cacheLife(getEventPageCacheLife())
+    if (eventPageData.isDegraded) {
+      throw new Error('Failed to validate event market')
+    }
+    notFound()
+  }
 
   const cacheProfile = getEventPageCacheLife(eventPageData?.event, eventPageData?.isDegraded)
   cacheLife(cacheProfile)
-  if (!eventPageData) {
-    notFound()
-  }
 
   const faqItems = await buildTranslatedEventFaqItems({
     event: eventPageData.event,

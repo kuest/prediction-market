@@ -8,7 +8,7 @@ import { DEFAULT_LOCALE } from '@/i18n/locales'
 import { loadMarketContextSettings } from '@/lib/ai/market-context-config'
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
-import { getEventPageCacheLife, isFinalEventPageStatus } from '@/lib/event-page-cache'
+import { EVENT_NOT_FOUND, getEventPageCacheLife, isFinalEventPageStatus } from '@/lib/event-page-cache'
 import { resolveSportsEventGroupPayload } from '@/lib/sports-event-group'
 import { loadRuntimeThemeState } from '@/lib/theme-settings'
 import 'server-only'
@@ -33,7 +33,10 @@ export async function resolveCanonicalEventSlugFromSportsPath(
   leagueSlug?: string | null,
 ) {
   const { data, error } = await EventRepository.getCanonicalEventSlugBySportsPath(sportSlug, eventSlug, leagueSlug)
-  if (error || !data?.slug) {
+  if (error && error !== EVENT_NOT_FOUND) {
+    throw new Error('Failed to resolve sports event route')
+  }
+  if (!data?.slug) {
     return null
   }
 
@@ -41,13 +44,19 @@ export async function resolveCanonicalEventSlugFromSportsPath(
 }
 
 async function getEventTitleBySlug(eventSlug: string, locale: SupportedLocale) {
-  const { data } = await EventRepository.getEventTitleBySlug(eventSlug, locale)
+  const { data, error } = await EventRepository.getEventTitleBySlug(eventSlug, locale)
+  if (error && error !== EVENT_NOT_FOUND) {
+    throw new Error('Failed to load event title')
+  }
   return data?.title ?? null
 }
 
-export async function getEventRouteBySlug(eventSlug: string) {
-  const { data, error } = await EventRepository.getEventRouteBySlug(eventSlug)
-  if (error || !data) {
+export async function getEventRouteBySlug(eventSlug: string, marketSlug?: string) {
+  const { data, error } = await EventRepository.getEventRouteBySlug(eventSlug, undefined, marketSlug)
+  if (error && error !== EVENT_NOT_FOUND) {
+    throw new Error('Failed to load event route')
+  }
+  if (!data) {
     return null
   }
 
@@ -61,9 +70,14 @@ export async function loadEventPagePublicContentData(
   'use cache'
   cacheTag(cacheTags.event(eventSlug))
 
+  let isDegraded = false
+  let liveChartLoadFailed = false
   const [marketContextSettings, eventResult] = await Promise.all([
     loadMarketContextSettings(),
-    EventRepository.getEventBySlug(eventSlug, '', locale, 'page'),
+    EventRepository.getEventBySlug(eventSlug, '', locale, 'page', () => {
+      isDegraded = true
+      liveChartLoadFailed = true
+    }),
   ])
 
   const marketContextEnabled = marketContextSettings.enabled && Boolean(marketContextSettings.apiKey)
@@ -71,6 +85,9 @@ export async function loadEventPagePublicContentData(
   const { data: rawEvent, error } = eventResult
   if (error || !rawEvent) {
     cacheLife(getEventPageCacheLife())
+    if (error && error !== EVENT_NOT_FOUND) {
+      throw new Error('Failed to load event content')
+    }
     return null
   }
 
@@ -78,7 +95,6 @@ export async function loadEventPagePublicContentData(
     cacheTag(cacheTags.eventTranslation(rawEvent.id, locale))
   }
 
-  let isDegraded = false
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
     onLoadError: () => {
@@ -88,7 +104,11 @@ export async function loadEventPagePublicContentData(
 
   const seriesSlug = event.series_slug?.trim()
   let liveChartConfig: EventLiveChartConfig | null = null
-  if (seriesSlug && event.total_markets_count === 1) {
+  if (
+    seriesSlug &&
+    event.total_markets_count === 1 &&
+    (!liveChartLoadFailed || seriesSlug !== rawEvent.series_slug?.trim())
+  ) {
     try {
       const config = await EventRepository.getLiveChartConfigBySeriesSlug(
         seriesSlug,
@@ -127,9 +147,13 @@ export async function loadEventPagePublicContentData(
   }
 }
 
-export async function loadEventPageShellData(eventSlug: string, locale: SupportedLocale): Promise<EventPageShellData> {
+export async function loadEventPageShellData(
+  eventSlug: string,
+  locale: SupportedLocale,
+  marketSlug?: string,
+): Promise<EventPageShellData> {
   const [route, title, runtimeTheme] = await Promise.all([
-    getEventRouteBySlug(eventSlug),
+    getEventRouteBySlug(eventSlug, marketSlug),
     getEventTitleBySlug(eventSlug, locale),
     loadRuntimeThemeState(),
   ])

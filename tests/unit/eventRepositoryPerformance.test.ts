@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import { createHash } from 'node:crypto'
 
@@ -340,6 +340,57 @@ describe('event repository first-load queries', () => {
     expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
     expect(mocks.findFirst).toHaveBeenCalledTimes(5)
     expect(mocks.findFirst.mock.calls[4]?.[0].with.markets).not.toHaveProperty('extras')
+  })
+
+  it('preserves event data when both chart queries fail, logs only one sanitized error and recovers', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-15m',
+      eventTags: [],
+      markets: [
+        { condition_id: 'condition-1', title: 'Up or down', slug: 'bitcoin-round', condition: { outcomes: [] } },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    const error = new Error('SQL params and sensitive data', { cause: { errno: '57014' } })
+    const onError = mock()
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.select
+        .mockImplementationOnce(() => {
+          throw error
+        })
+        .mockImplementationOnce(() => {
+          throw error
+        })
+      const degraded = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
+      expect(degraded.error).toBeNull()
+      expect(degraded.data).toMatchObject({ slug: source.slug, has_live_chart: false })
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls).toEqual([
+        ['Event live chart query failed:', { seriesSlug: 'btc-15m', code: undefined, sqlState: '57014' }],
+      ])
+      mocks.select.mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m', enabled: true }])))
+      expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)).data?.has_live_chart).toBe(
+        true,
+      )
+      expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('distinguishes an absent event from a transient database error', async () => {
+    mocks.findFirst.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Database unavailable'))
+    expect(await EventRepository.getEventBySlug('missing')).toEqual({ data: null, error: 'Event not found' })
+    const failed = await EventRepository.getEventBySlug('missing')
+    expect(failed.data).toBeNull()
+    expect(failed.error).not.toBe('Event not found')
   })
 
   it('does not read global chart configuration for events without a single configured series', async () => {

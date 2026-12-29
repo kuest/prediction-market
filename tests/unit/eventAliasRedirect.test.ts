@@ -146,9 +146,18 @@ describe('settled event alias redirect', () => {
     expect(response.headers.get('Vercel-CDN-Cache-Control')).toBe('public, max-age=30')
   })
 
-  it('returns a short-lived negative result for lookup errors without redirecting', async () => {
+  it('does not cache transient lookup errors as negative results', async () => {
     mocks.route.mockResolvedValue({ data: null, error: 'Database unavailable' })
     const response = await lookup()
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(response.headers.get('Vercel-CDN-Cache-Control')).toBeNull()
+  })
+
+  it('caches confirmed absent aliases briefly', async () => {
+    mocks.route.mockResolvedValue({ data: null, error: 'Event not found' })
+    const response = await lookup()
+    expect(response.status).toBe(200)
     expect(await response.text()).toBe('0')
     expect(response.headers.get('Vercel-CDN-Cache-Control')).toBe('public, max-age=30')
   })

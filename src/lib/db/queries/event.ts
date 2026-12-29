@@ -74,6 +74,7 @@ import {
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
 import {
+  EVENT_NOT_FOUND,
   isFinalEventPageStatus,
   PUBLIC_EVENT_PAGE_CACHE_LIFE,
   RESOLVED_EVENT_PAGE_CACHE_LIFE,
@@ -1008,22 +1009,36 @@ async function getEnabledLiveChartSeriesSlugs() {
   )
 }
 
-async function getSingleEventLiveChartSeriesSlugs(event: DrizzleEventResult, scope?: 'page') {
+function logLiveChartQueryFailure(seriesSlug: string, error: unknown) {
+  const cause = error instanceof Error && error.cause ? error.cause : error
+  const codes = cause as { code?: unknown; errno?: unknown } | null
+  const code = typeof codes?.code === 'string' && /^ERR_POSTGRES_[A-Z0-9_]+$/.test(codes.code) ? codes.code : undefined
+  const sqlState = typeof codes?.errno === 'string' && /^[0-9A-Z]{5}$/.test(codes.errno) ? codes.errno : undefined
+  console.warn('Event live chart query failed:', { seriesSlug, code, sqlState })
+}
+
+async function getSingleEventLiveChartSeriesSlugs(
+  event: DrizzleEventResult,
+  scope?: 'page',
+  onLiveChartError?: () => void,
+) {
   const seriesSlug = event.series_slug?.trim()
   if (!seriesSlug || event.markets.length !== 1) {
     return new Set<string>()
   }
   if (scope === 'page' && event.status === 'resolved' && !event.sports && seriesSlug === seriesSlug.toLowerCase()) {
-    try {
-      const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, true)
-      if (config) {
-        return config.enabled ? new Set([seriesSlug]) : new Set<string>()
-      }
-    } catch {
-      return getEnabledLiveChartSeriesSlugs()
+    const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, true).catch(() => null)
+    if (config) {
+      return config.enabled ? new Set([seriesSlug]) : new Set<string>()
     }
   }
-  return getEnabledLiveChartSeriesSlugs()
+  try {
+    return await getEnabledLiveChartSeriesSlugs()
+  } catch (error) {
+    logLiveChartQueryFailure(seriesSlug, error)
+    onLiveChartError?.()
+    return new Set<string>()
+  }
 }
 
 function eventResource(
@@ -1244,6 +1259,7 @@ async function buildEventResource(
   sportsSlugResolver: SportsSlugResolver | Promise<SportsSlugResolver>,
   locale: SupportedLocale = DEFAULT_LOCALE,
   scope?: 'page',
+  onLiveChartError?: () => void,
 ): Promise<Event> {
   const outcomeTokenIds = (eventResult.markets ?? [])
     .filter(needsLiveMarketPrices)
@@ -1270,7 +1286,7 @@ async function buildEventResource(
     fetchLastTradePrices(outcomeTokenIds),
     getLocalizedTagNamesById(tagIds, locale),
     getLocalizedSingleEventFields(eventResult.id, locale),
-    getSingleEventLiveChartSeriesSlugs(eventResult, scope),
+    getSingleEventLiveChartSeriesSlugs(eventResult, scope, onLiveChartError),
     sportsSlugResolver,
   ])
   return eventResource(
@@ -3948,12 +3964,12 @@ export const EventRepository = {
       const normalizedSportsLeagueSlug = sportsLeagueSlug?.trim().toLowerCase() ?? ''
 
       if (!requestedCanonicalSportsSlug || !normalizedSportsEventSlug || sportsSportSlugCandidates.length === 0) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const sportsSlugMatchCondition = buildSportsSlugMatchCondition(sportsSportSlugCandidates)
       if (!sportsSlugMatchCondition) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const normalizedSportsEventSlugColumn = sql<string>`
@@ -3992,7 +4008,7 @@ export const EventRepository = {
         return { data: { slug: matchingRow.slug }, error: null }
       }
 
-      throw new Error('Event not found')
+      return { data: null, error: EVENT_NOT_FOUND }
     })
   },
 
@@ -4022,12 +4038,12 @@ export const EventRepository = {
         .limit(1)
 
       if (result.length === 0) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const eventRow = result[0]
       if (!eventRow) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       let title = eventRow.title
@@ -4052,12 +4068,14 @@ export const EventRepository = {
   async getEventRouteBySlug(
     slug: string,
     cachePolicy?: 'alias',
+    marketSlug?: string,
   ): Promise<
     QueryResult<{
       slug: string
       series_slug: string | null
       status: string
       total_markets_count: number | null
+      market_exists?: boolean | null
       sports_sport_slug: string | null
       sports_league_slug: string | null
       sports_event_slug: string | null
@@ -4075,6 +4093,7 @@ export const EventRepository = {
         series_slug: string | null
         status: string
         total_markets_count: number | null
+        market_exists?: boolean | null
         sports_sport_slug: string | null
         sports_league_slug: string | null
         sports_series_slug: string | null
@@ -4090,6 +4109,14 @@ export const EventRepository = {
             series_slug: events.series_slug,
             status: events.status,
             total_markets_count: events.total_markets_count,
+            ...(marketSlug && {
+              market_exists: sql<boolean | null>`CASE WHEN ${event_sports.event_id} IS NOT NULL THEN NULL ELSE ${exists(
+                db
+                  .select({ id: markets.condition_id })
+                  .from(markets)
+                  .where(and(eq(markets.event_id, events.id), eq(markets.slug, marketSlug))),
+              )} END`,
+            }),
             sports_sport_slug: event_sports.sports_sport_slug,
             sports_league_slug: event_sports.sports_league_slug,
             sports_series_slug: event_sports.sports_series_slug,
@@ -4110,7 +4137,7 @@ export const EventRepository = {
 
       const eventRow = result[0]
       if (!eventRow) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const normalizedSportsTags = toOptionalStringArray(eventRow.sports_tags)
@@ -4126,6 +4153,7 @@ export const EventRepository = {
           series_slug: eventRow.series_slug,
           status: eventRow.status,
           total_markets_count: eventRow.total_markets_count,
+          ...(marketSlug && { market_exists: eventRow.market_exists }),
           sports_sport_slug: sportsSlugResolver
             ? resolveCanonicalSportsSportSlug(sportsSlugResolver, {
                 sportsSportSlug: eventRow.sports_sport_slug,
@@ -4301,6 +4329,7 @@ export const EventRepository = {
     userId: string = '',
     locale: SupportedLocale = DEFAULT_LOCALE,
     scope?: 'page',
+    onLiveChartError?: () => void,
   ): Promise<QueryResult<Event>> {
     return runQuery(async () => {
       function loadEvent(projectMetadata: boolean) {
@@ -4374,7 +4403,7 @@ export const EventRepository = {
       }
 
       if (!eventResult) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const hydratedEventResult = await hydrateSportsAuxiliaryEventContext(eventResult as DrizzleEventResult)
@@ -4385,7 +4414,14 @@ export const EventRepository = {
         Boolean(sports?.sports_series_slug?.trim()) ||
         Boolean(toOptionalStringArray(sports?.sports_tags)?.length)
       const sportsSlugResolver = hasSportsSlugInputs ? getSportsSlugResolverFromDb() : buildSportsSlugResolver([])
-      const transformedEvent = await buildEventResource(hydratedEventResult, userId, sportsSlugResolver, locale, scope)
+      const transformedEvent = await buildEventResource(
+        hydratedEventResult,
+        userId,
+        sportsSlugResolver,
+        locale,
+        scope,
+        onLiveChartError,
+      )
 
       return { data: transformedEvent, error: null }
     })
@@ -4463,6 +4499,7 @@ export const EventRepository = {
     slug: string,
     userId: string = '',
     locale: SupportedLocale = DEFAULT_LOCALE,
+    onLiveChartError?: () => void,
   ): Promise<QueryResult<Event[]>> {
     return runQuery(async () => {
       const sportsSlugResolver = await getSportsSlugResolverFromDb()
@@ -4558,7 +4595,11 @@ export const EventRepository = {
         getLocalizedEventRulesById(eventIds, locale),
         getSportsAggregatedVolumesByGroupKey([baseGroupKey]),
       ])
-      const liveChartSeriesSlugs = await getEnabledLiveChartSeriesSlugs()
+      const liveChartSeriesSlugs = await getEnabledLiveChartSeriesSlugs().catch((error) => {
+        logLiveChartQueryFailure(slug, error)
+        onLiveChartError?.()
+        return new Set<string>()
+      })
 
       const groupedVolume = groupedVolumesByGroupKey.get(baseGroupKey)
       const eventsWithMarkets = hydratedGroupedEventsData
@@ -4613,12 +4654,7 @@ export const EventRepository = {
       try {
         return { data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent), error: null }
       } catch (error) {
-        const cause = error instanceof Error && error.cause ? error.cause : error
-        const codes = cause as { code?: unknown; errno?: unknown } | null
-        const code =
-          typeof codes?.code === 'string' && /^ERR_POSTGRES_[A-Z0-9_]+$/.test(codes.code) ? codes.code : undefined
-        const sqlState = typeof codes?.errno === 'string' && /^[0-9A-Z]{5}$/.test(codes.errno) ? codes.errno : undefined
-        console.warn('Event live chart query failed:', { seriesSlug, code, sqlState })
+        logLiveChartQueryFailure(seriesSlug, error)
         throw error
       }
     })
