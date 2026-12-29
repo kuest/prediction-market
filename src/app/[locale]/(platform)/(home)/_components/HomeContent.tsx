@@ -11,6 +11,7 @@ import { buildTranslatedCategoryFaqItems } from '@/lib/category-faq-server'
 import { listHomeEventsPage } from '@/lib/home-events-page'
 import { getHomeFeaturedSideCard, listHomeFeaturedEvents, listHomeFeaturedHotTopics } from '@/lib/home-featured-events'
 import { DEFAULT_HOME_FEATURED_SETTINGS } from '@/lib/home-featured-settings'
+import { getHomeInitialCurrentTimestamp } from '@/lib/home-initial-events-cache'
 import { getInitialHomeEventsSortBy } from '@/lib/home-route-sort'
 import { PUBLIC_LISTING_PAGE_CACHE_LIFE } from '@/lib/public-listing-cache'
 import { loadRuntimeThemeSiteName } from '@/lib/theme-settings'
@@ -54,7 +55,7 @@ export default async function HomeContent({
     userId: '',
     bookmarked: false,
     locale: resolvedLocale,
-    currentTimestamp,
+    currentTimestamp: currentTimestamp ?? getHomeInitialCurrentTimestamp(),
     includeUpdatedAt: true,
     ...(initialSortBy && { sortBy: initialSortBy }),
   })
