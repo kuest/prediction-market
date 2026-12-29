@@ -472,7 +472,7 @@ type DrizzleEventResult = typeof events.$inferSelect & {
   })[]
   sports?: typeof event_sports.$inferSelect | null
   eventTags: (typeof event_tags.$inferSelect & {
-    tag: typeof tags.$inferSelect
+    tag: typeof tags.$inferSelect & { translations?: Array<Pick<typeof tag_translations.$inferSelect, 'name'>> }
   })[]
   bookmarks?: (typeof bookmarks.$inferSelect)[]
 }
@@ -1276,28 +1276,24 @@ async function buildEventResource(
       (market.condition?.outcomes ?? []).map((outcome: any) => outcome.token_id).filter(Boolean),
     )
 
-  const tagIds = Array.from(
-    new Set(
-      (eventResult.eventTags ?? [])
-        .map((eventTag) => eventTag.tag?.id)
-        .filter((tagId): tagId is number => typeof tagId === 'number'),
-    ),
+  const localizedTagNamesById = new Map<number, string>()
+  if (locale !== DEFAULT_LOCALE) {
+    for (const { tag } of eventResult.eventTags ?? []) {
+      const name = tag?.translations?.[0]?.name
+      if (typeof tag?.id === 'number' && typeof name === 'string') {
+        localizedTagNamesById.set(tag.id, name)
+      }
+    }
+  }
+  const [priceMap, lastTradeMap, localizedFields, liveChartSeriesSlugs, resolvedSportsSlugResolver] = await Promise.all(
+    [
+      fetchOutcomePrices(outcomeTokenIds),
+      fetchLastTradePrices(outcomeTokenIds),
+      getLocalizedSingleEventFields(eventResult.id, locale),
+      getSingleEventLiveChartSeriesSlugs(eventResult, scope, onLiveChartError),
+      sportsSlugResolver,
+    ],
   )
-  const [
-    priceMap,
-    lastTradeMap,
-    localizedTagNamesById,
-    localizedFields,
-    liveChartSeriesSlugs,
-    resolvedSportsSlugResolver,
-  ] = await Promise.all([
-    fetchOutcomePrices(outcomeTokenIds),
-    fetchLastTradePrices(outcomeTokenIds),
-    getLocalizedTagNamesById(tagIds, locale),
-    getLocalizedSingleEventFields(eventResult.id, locale),
-    getSingleEventLiveChartSeriesSlugs(eventResult, scope, onLiveChartError),
-    sportsSlugResolver,
-  ])
   return eventResource(
     eventResult,
     userId,
@@ -4538,7 +4534,7 @@ export const EventRepository = {
                   metadata: (table) =>
                     sql<
                       string | null
-                    >`CASE WHEN ${table.is_resolved} AND ${table.metadata} IS JSON OBJECT AND pg_input_is_valid(${table.metadata}, 'jsonb') THEN (
+                    >`CASE WHEN ${table.is_resolved} AND jsonb_typeof(to_jsonb(${table.metadata})) = 'object' THEN (
                       SELECT metadata - ARRAY['outcomes','event','sports']
                         || jsonb_build_object(
                           'event', jsonb_strip_nulls(jsonb_build_object(
@@ -4559,8 +4555,8 @@ export const EventRepository = {
                             ))
                           )
                         )
-                      FROM (VALUES (${table.metadata}::jsonb)) AS projected(metadata)
-                    )::text ELSE ${table.metadata} END`,
+                      FROM (VALUES (to_jsonb(${table.metadata}))) AS projected(metadata)
+                    ) ELSE to_jsonb(${table.metadata}) END`,
                 },
               }),
               with: {
@@ -4571,7 +4567,19 @@ export const EventRepository = {
               },
             },
             eventTags: {
-              with: { tag: true },
+              with: {
+                tag:
+                  locale === DEFAULT_LOCALE
+                    ? true
+                    : {
+                        with: {
+                          translations: {
+                            columns: { name: true },
+                            where: { RAW: (table) => eq(table.locale, locale) },
+                          },
+                        },
+                      },
+              },
             },
             sports: true,
             ...(userId && {

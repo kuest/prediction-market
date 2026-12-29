@@ -1,8 +1,8 @@
 import type { Metadata, Route } from 'next'
 
-import { notFound } from 'next/navigation'
+import { notFound, unstable_rethrow } from 'next/navigation'
 import { connection } from 'next/server'
-import { Suspense } from 'react'
+import { cache, Suspense } from 'react'
 
 import type { SupportedLocale } from '@/i18n/locales'
 import type { CommunityProfile } from '@/lib/community-profile'
@@ -165,6 +165,7 @@ async function loadPublicResolutionAccount(wallet: string) {
   return fetchDisplayResolutionRewardAccount(wallet, {
     signal: AbortSignal.timeout(PUBLIC_RESOLUTION_ACCOUNT_TIMEOUT_MS),
   }).catch((error) => {
+    unstable_rethrow(error)
     console.warn('Failed to load public resolution history', { wallet, error })
     return null
   })
@@ -224,6 +225,7 @@ async function fetchCommunityProfileForSlug(normalized: ReturnType<typeof normal
           signal: AbortSignal.timeout(COMMUNITY_PROFILE_LOOKUP_TIMEOUT_MS),
         })
   } catch (error) {
+    unstable_rethrow(error)
     const errorName = error && typeof error === 'object' && 'name' in error ? String(error.name) : ''
     if (errorName !== 'AbortError' && errorName !== 'TimeoutError') {
       console.error('Failed to load community public profile', error)
@@ -263,15 +265,21 @@ function resolvePublicProfileDisplayUsername(profile: {
   return depositWalletAddress ? truncateAddress(depositWalletAddress) : 'Anon'
 }
 
-async function resolvePublicProfileForSlug(normalized: ReturnType<typeof normalizePublicProfileSlug>) {
+const resolvePublicProfileForSlug = cache(async (slug: string) => {
+  const normalized = normalizePublicProfileSlug(slug)
+  if (normalized.type === 'invalid') {
+    return null
+  }
+
+  await connection()
   const communityProfile = mapCommunityPublicProfile(await fetchCommunityProfileForSlug(normalized))
-  if (communityProfile || normalized.type === 'invalid') {
+  if (communityProfile) {
     return communityProfile
   }
 
   const { data: localProfile } = await UserRepository.getProfileByUsernameOrDepositWalletAddress(normalized.value)
   return localProfile
-}
+})
 
 export async function buildPublicProfileMetadata({
   slug,
@@ -283,7 +291,7 @@ export async function buildPublicProfileMetadata({
   const normalized = normalizePublicProfileSlug(slug)
   const [runtimeTheme, profileResult] = await Promise.all([
     loadRuntimeThemeState(),
-    normalized.type !== 'invalid' ? resolvePublicProfileForSlug(normalized) : Promise.resolve(null),
+    normalized.type !== 'invalid' ? resolvePublicProfileForSlug(slug) : Promise.resolve(null),
   ])
   const profile = profileResult
   const siteName = runtimeTheme.site.name
@@ -331,7 +339,7 @@ export async function PublicProfilePageContent({ slug }: { slug: string }) {
     notFound()
   }
 
-  const profile = await resolvePublicProfileForSlug(normalized)
+  const profile = await resolvePublicProfileForSlug(slug)
 
   if (!profile) {
     if (normalized.type === 'username') {
