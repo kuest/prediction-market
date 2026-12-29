@@ -265,6 +265,34 @@ describe('verified position trading availability', () => {
     }
   })
 
+  it('uses the same explicit per-market risk flag for merge and sell, even when event flag differs', async () => {
+    const spy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'https://example.test')
+      const condition = url.searchParams.get('conditionId')!
+      if (url.pathname.endsWith('market-metadata')) {
+        const result = metadata(condition)
+        return Response.json({
+          data: { ...result.data, neg_risk: condition === 'negative', event_enable_neg_risk: condition !== 'negative' },
+        })
+      }
+      return Response.json({ data: [], next_cursor: 'LTE=' })
+    })
+    try {
+      const conditions = [market('regular'), market('negative')]
+      const availability = await fetchLockedSharesByCondition(conditions)
+      for (const { conditionId } of conditions) {
+        const position = mapDataApiPosition({ conditionId, asset: '11', outcomeIndex: 0 }, 'active')
+        const verifiedMetadata = await fetchMarketMetadataSummary('event', conditionId)
+        expect(availability[conditionId].isNegRisk).toBe(conditionId === 'negative')
+        expect(resolvePositionSellMetadata(position, verifiedMetadata).isNegRisk).toBe(
+          availability[conditionId].isNegRisk,
+        )
+      }
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('requires market identity and explicit risk flags, verifying the sell token and outcome index', async () => {
     const spy = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(metadata('condition')))
     try {

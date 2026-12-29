@@ -519,10 +519,43 @@ describe('open orders routes', () => {
     const params = { params: Promise.resolve({ slug: 'event-slug' }) }
     mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [knownMarket], error: null })
     expect((await GET(request, params)).status).toBe(200)
-    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'cond-1')
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'COND-1')
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [], error: null })
+    expect((await GET(request, params)).status).toBe(404)
     mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: null, error: EVENT_NOT_FOUND })
     expect((await GET(request, params)).status).toBe(404)
     mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: null, error: 'Temporary error' })
     expect((await GET(request, params)).status).toBe(503)
+  })
+
+  it('preserves mixed-case requested ID and uses the actual market ID for the scoped CLOB request', async () => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({
+      data: [{ ...knownMarket, condition_id: 'Cond-1' }],
+      error: null,
+    })
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => [{ ...order, created_at: 1780000000, market: 'COND-1' }],
+    })
+    const response = await eventOrders('?conditionId=COND-1')
+    expect(response.status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'COND-1')
+    expect(mocks.fetch).toHaveBeenCalledWith('https://clob.local/data/orders?market=Cond-1', expect.any(Object))
+    const payload = await response.json()
+    expect(payload.data[0].created_at).toBe(new Date(1780000000 * 1000).toISOString())
+  })
+
+  it.each([null, undefined, 'NaN', -0.01, 1.1])('rejects missing or invalid CLOB price: %s', async (price) => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, price }] })
+    expect((await portfolioOrders()).status).toBe(502)
+    expect(mocks.findMany).not.toHaveBeenCalled()
+  })
+
+  it.each([NaN, Infinity, 1e20])('rejects invalid numeric CLOB timestamp: %s', async (createdAt) => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, created_at: createdAt }] })
+    expect((await portfolioOrders()).status).toBe(502)
   })
 })

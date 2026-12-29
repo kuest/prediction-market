@@ -1,6 +1,10 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
+
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -18,6 +22,7 @@ interface CancelAllOrdersResult {
 }
 
 export async function cancelAllOrdersAction(): Promise<CancelAllOrdersResult> {
+  const startedAt = performance.now()
   try {
     const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
     if (!user) {
@@ -81,7 +86,10 @@ export async function cancelAllOrdersAction(): Promise<CancelAllOrdersResult> {
       error: null,
     }
   } catch (error) {
-    console.error('Failed to cancel all orders.', error)
+    unstable_rethrow(error)
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      logDatabaseQueryError(error, 'cancelAllOrdersAction', performance.now() - startedAt)
+    }
     return { cancelled: [], notCanceled: {}, error: DEFAULT_CANCEL_OPEN_ORDERS_ERROR_MESSAGE }
   }
 }

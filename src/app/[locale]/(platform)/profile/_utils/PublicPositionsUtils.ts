@@ -544,7 +544,7 @@ export function resolvePositionSellMetadata(position: PublicPosition, metadata: 
   return {
     tokenId: matchedEntry[1],
     outcomeIndex: Number(matchedEntry[0]),
-    isNegRisk: metadata.isNegRisk || metadata.eventEnableNegRisk,
+    isNegRisk: metadata.isNegRisk,
   }
 }
 

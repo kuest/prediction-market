@@ -1008,7 +1008,9 @@ async function getSingleEventLiveChartSeriesSlugs(
   }
   try {
     if (scope === 'page' && seriesSlug === seriesSlug.toLowerCase()) {
-      const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, isFinalEventPageStatus(event.status))
+      const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, isFinalEventPageStatus(event.status)).catch(
+        () => null,
+      )
       if (config) {
         return config.enabled ? new Set([seriesSlug]) : new Set<string>()
       }
@@ -4398,7 +4400,7 @@ export const EventRepository = {
           : Array.from(
               new Set(
                 (Array.isArray(conditionId) ? conditionId : [conditionId])
-                  .flatMap((id) => [id.trim(), id.trim().toLowerCase()])
+                  .map((id) => id.trim())
                   .filter(Boolean),
               ),
             )
@@ -4410,7 +4412,14 @@ export const EventRepository = {
         },
         with: {
           markets: {
-            ...(conditionIds !== undefined && { where: { RAW: (table) => inArray(table.condition_id, conditionIds) } }),
+            ...(conditionIds !== undefined && {
+              where: {
+                RAW: (table) => or(
+                  inArray(table.condition_id, conditionIds),
+                  inArray(sql<string>`LOWER(${table.condition_id})`, Array.from(new Set(conditionIds.map((id) => id.toLowerCase())))),
+                )!,
+              },
+            }),
             columns: {
               condition_id: true,
               title: true,

@@ -48,7 +48,7 @@ export function useUserOpenOrdersQuery({ userId, eventSlug, conditionId, enabled
   })
 }
 
-export async function fetchUserOpenOrders({
+async function fetchUserOpenOrders({
   pageParam,
   eventSlug,
   conditionId,

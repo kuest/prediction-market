@@ -21,14 +21,17 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
 
   const startedAt = performance.now()
   try {
-    const { data, error } = await EventRepository.getEventMarketMetadata(slug, normalizeId(conditionId))
+    const { data, error } = await EventRepository.getEventMarketMetadata(slug, conditionId)
     if (error === EVENT_NOT_FOUND) {
       return NextResponse.json({ error: 'Event not found.' }, { status: 404 })
     }
     if (error || !data) {
       return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
     }
-    const market = data[0] ?? null
+    const market = data.find((item) => normalizeId(item.condition_id) === normalizeId(conditionId))
+    if (!market) {
+      return NextResponse.json({ error: 'Market not found.' }, { status: 404 })
+    }
 
     return NextResponse.json({ data: market })
   } catch (error) {

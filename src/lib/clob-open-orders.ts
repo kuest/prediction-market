@@ -4,7 +4,7 @@ import { MICRO_UNIT } from '@/lib/constants'
 
 interface ClobOpenOrderLike {
   asset_id?: string | null
-  created_at: string
+  created_at: string | number
   expiration?: string | number | null
   id: string
   market?: string | null
@@ -69,7 +69,8 @@ export function mapClobOpenOrder<TMarket extends UserOpenOrder['market'], TOrder
     maker_amount: makerAmount,
     taker_amount: takerAmount,
     size_matched: Math.round(filledShares * MICRO_UNIT),
-    created_at: order.created_at,
+    created_at:
+      typeof order.created_at === 'number' ? new Date(order.created_at * 1000).toISOString() : order.created_at,
     expiration: typeof expiry === 'number' && Number.isFinite(expiry) ? expiry : null,
     outcome: {
       index: outcomeMeta.index,
@@ -165,12 +166,14 @@ function isClobOpenOrder(value: unknown): boolean {
     isNonemptyString(order.id) &&
     isNonemptyString(order.market) &&
     isNonemptyString(order.asset_id) &&
-    isNonemptyString(order.created_at) &&
+    (isNonemptyString(order.created_at) ||
+      (typeof order.created_at === 'number' && Number.isFinite(new Date(order.created_at * 1000).getTime()))) &&
     (order.side === 'BUY' || order.side === 'SELL') &&
     isOrderQuantity(order.original_size) &&
     isOrderQuantity(order.size_matched) &&
     Number(order.size_matched) <= Number(order.original_size) &&
-    (order.price == null || (isOrderQuantity(order.price) && Number(order.price) <= 1))
+    isOrderQuantity(order.price) &&
+    Number(order.price) <= 1
   )
 }
 

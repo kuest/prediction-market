@@ -1,8 +1,11 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
 import { z } from 'zod'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -37,6 +40,7 @@ export async function cancelMarketOrdersAction(payload: {
   market?: string
   assetId?: string
 }): Promise<CancelMarketOrdersResult> {
+  const startedAt = performance.now()
   try {
     const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
     if (!user) {
@@ -111,7 +115,10 @@ export async function cancelMarketOrdersAction(payload: {
       error: null,
     }
   } catch (error) {
-    console.error('Failed to cancel market orders.', error)
+    unstable_rethrow(error)
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      logDatabaseQueryError(error, 'cancelMarketOrdersAction', performance.now() - startedAt)
+    }
     return { cancelled: [], notCanceled: {}, error: DEFAULT_CANCEL_OPEN_ORDERS_ERROR_MESSAGE }
   }
 }

@@ -36,7 +36,7 @@ interface ClobOpenOrder {
   size_matched: string
   asset_id: string
   expiration?: string
-  created_at: string
+  created_at: string | number
   updated_at: string
 }
 
@@ -64,7 +64,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     const { searchParams } = new URL(request.url)
     const conditionIdParam = searchParams.get('conditionId')
     const nextCursor = searchParams.get('next_cursor')?.trim() || undefined
-    const conditionId = normalizeClobId(conditionIdParam) || undefined
+    const conditionId = conditionIdParam?.trim() || undefined
     if (conditionIdParam !== null && !conditionId) {
       return NextResponse.json({ error: 'Missing conditionId.' }, { status: 400 })
     }
@@ -80,22 +80,28 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
     }
 
+    const normalizedConditionId = normalizeClobId(conditionId)
+    const scopedMarket = scopedMetadata?.data?.find(
+      (market) => normalizeClobId(market.condition_id) === normalizedConditionId,
+    )
+    if (scopedMetadata && !scopedMarket) {
+      return NextResponse.json({ error: 'Market not found.' }, { status: 404 })
+    }
+
     const { data: clobOrders, next_cursor } = await fetchClobOpenOrders({
       clobUrl,
-      market: conditionId,
+      market: scopedMarket?.condition_id ?? conditionId,
       userAddress: user.address,
       auth: tradingAuth.clob,
       nextCursor,
     })
-    if (conditionId && clobOrders.some((order) => normalizeClobId(order.market) !== conditionId)) {
+    if (conditionId && clobOrders.some((order) => normalizeClobId(order.market) !== normalizedConditionId)) {
       throw new ClobOpenOrdersUnavailableError('Invalid open orders market.')
     }
 
     const metadata =
       scopedMetadata ??
-      (await EventRepository.getEventMarketMetadata(slug, [
-        ...new Set(clobOrders.map((order) => normalizeClobId(order.market))),
-      ]))
+      (await EventRepository.getEventMarketMetadata(slug, [...new Set(clobOrders.map((order) => order.market.trim()))]))
     if (metadata.error === EVENT_NOT_FOUND) {
       return NextResponse.json({ error: 'Event not found.' }, { status: 404 })
     }

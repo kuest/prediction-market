@@ -1,8 +1,11 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
 import { z } from 'zod'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -18,6 +21,7 @@ const CancelOrderSchema = z.object({
 })
 
 export async function cancelOrderAction(rawOrderId: string) {
+  const startedAt = performance.now()
   try {
     const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
     if (!user) {
@@ -87,7 +91,10 @@ export async function cancelOrderAction(rawOrderId: string) {
 
     return { error: null }
   } catch (error) {
-    console.error('Failed to cancel order.', error)
+    unstable_rethrow(error)
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      logDatabaseQueryError(error, 'cancelOrderAction', performance.now() - startedAt)
+    }
     return { error: DEFAULT_CANCEL_ORDER_ERROR_MESSAGE }
   }
 }

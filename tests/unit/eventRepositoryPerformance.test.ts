@@ -411,11 +411,14 @@ describe('event repository first-load queries', () => {
     try {
       mocks.select.mockImplementationOnce(() => {
         throw error
+      }).mockImplementationOnce(() => {
+        throw error
       })
       const degraded = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
       expect(degraded.error).toBeNull()
       expect(degraded.data).toMatchObject({ slug: source.slug, has_live_chart: false })
       expect(onError).toHaveBeenCalledTimes(1)
+      expect(mocks.select).toHaveBeenCalledTimes(2)
       expect(warn.mock.calls).toEqual([
         ['Event live chart query failed:', { seriesSlug: 'btc-15m', code: undefined, sqlState: '57014' }],
       ])
@@ -424,6 +427,39 @@ describe('event repository first-load queries', () => {
         true,
       )
       expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('recovers a transient cached chart lookup through the targeted fallback without degrading the event', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-15m',
+      eventTags: [],
+      markets: [
+        { condition_id: 'condition-1', title: 'Up or down', slug: 'bitcoin-round', condition: { outcomes: [] } },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    mocks.select.mockImplementationOnce(() => {
+      throw new Error('Chart query temporarily unavailable')
+    }).mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m' }])))
+    const onError = mock()
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const recovered = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
+      expect(recovered.error).toBeNull()
+      expect(recovered.data?.has_live_chart).toBe(true)
+      expect(mocks.select).toHaveBeenCalledTimes(2)
+      expect(mocks.select.mock.calls[1]?.[0]).toEqual({ series_slug: event_live_chart_configs.series_slug })
+      expect(onError).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }
@@ -478,7 +514,9 @@ describe('event repository first-load queries', () => {
       { condition_id: '0xabc', event_enable_neg_risk: true, neg_risk: true },
     ])
     const where = mocks.findFirst.mock.calls[0]?.[0].with.markets.where.RAW(markets)
-    expect(new PgDialect().sqlToQuery(where).params).toEqual(['0xABC', '0xabc'])
+    const conditionQuery = new PgDialect().sqlToQuery(where)
+    expect(conditionQuery.params).toEqual(['0xABC', '0xabc'])
+    expect(conditionQuery.sql).toContain('LOWER("markets"."condition_id")')
     mocks.findFirst.mockResolvedValueOnce({ enable_neg_risk: false, markets: [] })
     expect(await EventRepository.getEventMarketMetadata('event', [])).toEqual({ data: [], error: null })
     expect(

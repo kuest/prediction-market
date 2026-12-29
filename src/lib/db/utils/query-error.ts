@@ -23,10 +23,12 @@ export function logDatabaseQueryError(error: unknown, operation: string, duratio
     loggedErrors.add(error)
   }
   const category =
-    sqlstate?.startsWith('08') || sqlstate === '53300' || /CONNECTION|CONNECT|SOCKET/.test(code ?? '')
-      ? 'connection'
-      : sqlstate === '57014' || /TIMEOUT/.test(code ?? '')
-        ? 'timeout'
+    sqlstate === '57014' || /TIMEOUT|ETIMEDOUT/.test(code ?? '')
+      ? 'timeout'
+      : sqlstate?.startsWith('08') ||
+          sqlstate === '53300' ||
+          /CONNECTION|CONNECT|SOCKET|ECONNRESET|ECONNREFUSED|EPIPE|EHOSTUNREACH|ENETUNREACH/.test(code ?? '')
+        ? 'connection'
         : sqlstate?.startsWith('22') || sqlstate?.startsWith('42')
           ? 'query'
           : 'database'

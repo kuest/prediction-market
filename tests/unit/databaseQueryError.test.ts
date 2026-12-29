@@ -23,4 +23,19 @@ describe('database query diagnostics', () => {
       spy.mockRestore()
     }
   })
+
+  it.each([
+    ['ECONNRESET', 'connection'],
+    ['ECONNREFUSED', 'connection'],
+    ['ETIMEDOUT', 'timeout'],
+    ['ERR_POSTGRES_CONNECTION_TIMEOUT', 'timeout'],
+  ])('classifies %s as %s', (code, category) => {
+    const spy = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      logDatabaseQueryError(Object.assign(new Error('private message'), { code }), 'cancelOrderAction', 4)
+      expect(spy).toHaveBeenCalledWith('Database operation failed', expect.objectContaining({ code, category }))
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

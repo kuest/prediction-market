@@ -923,6 +923,11 @@ export default function PublicPositionsList({ userAddress }: PublicPositionsList
           avgPriceCents={sellModalPayload.avgPriceCents}
           receiveAmount={sellModalPayload.receiveAmount}
           sellBids={sellModalPayload.sellBids}
+          isTradeReady={
+            sellModalPayload.tokenId !== null &&
+            sellModalPayload.outcomeIndex !== null &&
+            sellModalPayload.isNegRisk !== null
+          }
           onCashOut={handleCashOut}
           onEditOrder={handleEditOrder}
         />
