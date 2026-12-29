@@ -1,6 +1,7 @@
 interface SettlementOutcome {
   outcome_index?: number | string | null
   payout_value?: number | string | null
+  token_id?: string | null
 }
 
 interface SettlementMarket {
@@ -64,6 +65,18 @@ export function getMarketSettlementPayouts(market: SettlementMarket) {
 
 export function needsLiveMarketPrices(market: SettlementMarket) {
   return getMarketSettlementPayouts(market) === null
+}
+
+export function getLiveMarketTokenIds(markets: SettlementMarket[]) {
+  return [
+    ...new Set(
+      markets
+        .filter(needsLiveMarketPrices)
+        .flatMap((market) =>
+          (market.outcomes ?? []).flatMap((outcome) => (outcome.token_id ? [outcome.token_id] : [])),
+        ),
+    ),
+  ]
 }
 
 export function filterLiveMarketPriceOverrides(

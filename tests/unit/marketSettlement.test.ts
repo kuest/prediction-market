@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 
 import {
   filterLiveMarketPriceOverrides,
+  getLiveMarketTokenIds,
   getMarketSettlementPayouts,
   needsLiveMarketPrices,
 } from '@/lib/market-settlement'
@@ -49,6 +50,38 @@ describe('persisted market settlement', () => {
       second: 0,
       third: 0.3,
     })
+  })
+
+  it('requests order books only for markets without a complete settlement', () => {
+    const complete = {
+      ...settled,
+      outcomes: [
+        { ...outcome(0, 0), token_id: 'closed-yes' },
+        { ...outcome(1, 1), token_id: 'closed-no' },
+      ],
+    }
+    const active = {
+      ...complete,
+      is_resolved: false,
+      outcomes: [
+        { ...outcome(0, null), token_id: 'open-yes' },
+        { ...outcome(1, null), token_id: 'open-no' },
+      ],
+    }
+    const incomplete = {
+      ...complete,
+      outcomes: [
+        { ...outcome(0, 1), token_id: 'pending-yes' },
+        { ...outcome(1, null), token_id: 'pending-no' },
+      ],
+    }
+    expect(getLiveMarketTokenIds([complete])).toEqual([])
+    expect(getLiveMarketTokenIds([complete, active, incomplete, active])).toEqual([
+      'open-yes',
+      'open-no',
+      'pending-yes',
+      'pending-no',
+    ])
   })
 
   it('does not infer payouts from incomplete or invalid data', () => {
