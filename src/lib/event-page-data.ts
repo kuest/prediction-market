@@ -4,6 +4,7 @@ import type { SupportedLocale } from '@/i18n/locales'
 import type { ThemeSiteIdentity } from '@/lib/theme-site-identity'
 import type { Event, EventLiveChartConfig, EventSeriesEntry } from '@/types'
 
+import { DEFAULT_LOCALE } from '@/i18n/locales'
 import { loadMarketContextSettings } from '@/lib/ai/market-context-config'
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
@@ -73,6 +74,10 @@ export async function loadEventPagePublicContentData(
     return null
   }
 
+  if (locale !== DEFAULT_LOCALE) {
+    cacheTag(cacheTags.eventTranslation(rawEvent.id, locale))
+  }
+
   let isDegraded = false
   const event = await resolveSportsEventGroupPayload(rawEvent, locale, {
     warningLabel: 'event page sports event group',
@@ -90,9 +95,10 @@ export async function loadEventPagePublicContentData(
         isFinalEventPageStatus(rawEvent.status),
       )
       if (config.error) {
-        throw new Error(config.error)
+        isDegraded = true
+      } else {
+        liveChartConfig = config.data ?? null
       }
-      liveChartConfig = config.data ?? null
     } catch (error) {
       isDegraded = true
       console.warn('Failed to load event live chart config:', seriesSlug, error)

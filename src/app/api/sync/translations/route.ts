@@ -31,6 +31,7 @@ import {
   resolveDeterministicTranslation,
   resolveTranslationSourceFingerprint,
 } from '@/lib/translations/batch'
+import { invalidateEventTranslations } from '@/lib/translations/cache'
 import {
   isNonDefaultLocale,
   parseEventJobPayload,
@@ -657,7 +658,7 @@ async function upsertAutoEventTranslation(
     is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(eventTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -665,6 +666,9 @@ async function upsertAutoEventTranslation(
       set: payload,
       setWhere: eq(eventTranslationsTable.is_manual, false),
     })
+    .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
+
+  invalidateEventTranslations(affectedRows)
 }
 
 async function upsertAutoEventRulesTranslation(
@@ -693,7 +697,7 @@ async function upsertAutoEventRulesTranslation(
     rules_is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(eventTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -705,6 +709,9 @@ async function upsertAutoEventRulesTranslation(
       },
       setWhere: eq(eventTranslationsTable.rules_is_manual, false),
     })
+    .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
+
+  invalidateEventTranslations(affectedRows)
 }
 
 async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale, name: string, sourceHash: string) {

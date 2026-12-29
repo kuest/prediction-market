@@ -143,6 +143,14 @@ describe('event page first-load data', () => {
     },
   )
 
+  it('tags localized content without invalidating English pages for a translation write', async () => {
+    await loadEventPagePublicContentData(event.slug, 'pt')
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`], [`event-translation:${event.id}:pt`]])
+    mocks.cacheTag.mockClear()
+    await loadEventPagePublicContentData(event.slug, 'en')
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
+  })
+
   it('uses the short retry policy for missing event data', async () => {
     mocks.event.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
     expect(await loadEventPagePublicContentData(event.slug, 'en')).toBeNull()

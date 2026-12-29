@@ -72,7 +72,11 @@ import {
 } from '@/lib/db/schema/events/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
-import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
+import {
+  isFinalEventPageStatus,
+  PUBLIC_EVENT_PAGE_CACHE_LIFE,
+  RESOLVED_EVENT_PAGE_CACHE_LIFE,
+} from '@/lib/event-page-cache'
 import {
   buildRelatedEventPrimaryOutcomes,
   selectCryptoRelatedEventCandidates,
@@ -3930,9 +3934,9 @@ export const EventRepository = {
     'use cache'
     cacheTag(cacheTags.event(slug))
 
-    return runQuery(async () => {
+    const result = await runQuery(async () => {
       const result = await db
-        .select({ id: events.id, title: events.title })
+        .select({ id: events.id, title: events.title, status: events.status })
         .from(events)
         .where(and(eq(events.slug, slug), eq(events.is_hidden, false)))
         .limit(1)
@@ -3946,19 +3950,23 @@ export const EventRepository = {
         throw new Error('Event not found')
       }
 
-      if (locale === DEFAULT_LOCALE) {
-        return { data: { title: eventRow.title }, error: null }
+      let title = eventRow.title
+      if (locale !== DEFAULT_LOCALE) {
+        cacheTag(cacheTags.eventTranslation(eventRow.id, locale))
+        const localizedTitles = await getLocalizedEventTitlesById([eventRow.id], locale)
+        title = localizedTitles.get(eventRow.id) ?? title
       }
 
-      const localizedTitles = await getLocalizedEventTitlesById([eventRow.id], locale)
-
-      return {
-        data: {
-          title: localizedTitles.get(eventRow.id) ?? eventRow.title,
-        },
-        error: null,
+      if (isFinalEventPageStatus(eventRow.status)) {
+        cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
       }
+      return { data: { title }, error: null }
     })
+
+    if (result.error) {
+      cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    }
+    return result
   },
 
   async getEventRouteBySlug(
@@ -4062,6 +4070,10 @@ export const EventRepository = {
       } else {
         cacheLife({ stale: 30, revalidate: 15, expire: 30 })
       }
+    } else if (!result.data) {
+      cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    } else if (isFinalEventPageStatus(result.data.status)) {
+      cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
     }
 
     return result
@@ -4488,10 +4500,19 @@ export const EventRepository = {
     seriesSlug: string,
     isFinalEvent = false,
   ): Promise<QueryResult<EventLiveChartConfig | null>> {
-    return runQuery(async () => ({
-      data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent),
-      error: null,
-    }))
+    return runQuery(async () => {
+      try {
+        return { data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent), error: null }
+      } catch (error) {
+        const cause = error instanceof Error && error.cause ? error.cause : error
+        const codes = cause as { code?: unknown; errno?: unknown } | null
+        const code =
+          typeof codes?.code === 'string' && /^ERR_POSTGRES_[A-Z0-9_]+$/.test(codes.code) ? codes.code : undefined
+        const sqlState = typeof codes?.errno === 'string' && /^[0-9A-Z]{5}$/.test(codes.errno) ? codes.errno : undefined
+        console.warn('Event live chart query failed:', { seriesSlug, code, sqlState })
+        throw error
+      }
+    })
   },
 
   async getRelatedEventsBySlug(slug: string, options: RelatedEventOptions): Promise<QueryResult<RelatedEvent[]>> {

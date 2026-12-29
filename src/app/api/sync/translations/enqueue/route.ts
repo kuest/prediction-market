@@ -24,6 +24,7 @@ import {
 import { db } from '@/lib/drizzle'
 import { buildCronJsonResponse, handleCronRoute } from '@/lib/sync/cron-route'
 import { resolveDeterministicTranslation, resolveTranslationSourceFingerprint } from '@/lib/translations/batch'
+import { invalidateEventTranslations } from '@/lib/translations/cache'
 import {
   isNonDefaultLocale,
   parseEventJobPayload,
@@ -462,8 +463,9 @@ async function upsertDeterministicEventTranslations(rows: DeterministicEventTran
         },
         setWhere: eq(eventTranslationsTable.is_manual, false),
       })
-      .returning({ event_id: eventTranslationsTable.event_id })
+      .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
 
+    invalidateEventTranslations(affectedRows)
     completed += affectedRows.length
   }
 
