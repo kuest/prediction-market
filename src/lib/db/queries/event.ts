@@ -4182,7 +4182,7 @@ export const EventRepository = {
       interface EventRouteRow {
         id: string
         title: string
-        tag_slugs: string[]
+        tag_slugs: unknown
         slug: string
         series_slug: string | null
         status: string
@@ -4201,11 +4201,11 @@ export const EventRepository = {
         .select({
           id: events.id,
           title: events.title,
-          tag_slugs: sql<string[]>`COALESCE((
+          tag_slugs: sql<string>`COALESCE((
               SELECT json_agg(${tags.slug}) FROM ${event_tags}
               INNER JOIN ${tags} ON ${event_tags.tag_id} = ${tags.id}
               WHERE ${event_tags.event_id} = ${events.id}
-            ), '[]'::json)`,
+            ), '[]'::json)::text`,
           slug: events.slug,
           series_slug: events.series_slug,
           status: events.status,
@@ -4252,7 +4252,12 @@ export const EventRepository = {
       if (eventRow.market_event_slug && eventRow.market_event_slug !== eventRow.slug) {
         cacheTag(cacheTags.event(eventRow.market_event_slug))
       }
-      const tagRows = (eventRow.tag_slugs ?? []).map((slug) => ({ slug }))
+      const tagSlugs: unknown =
+        typeof eventRow.tag_slugs === 'string' ? JSON.parse(eventRow.tag_slugs) : (eventRow.tag_slugs ?? [])
+      if (!Array.isArray(tagSlugs) || !tagSlugs.every((slug): slug is string => typeof slug === 'string')) {
+        throw new Error('Invalid event route tag slugs')
+      }
+      const tagRows = tagSlugs.map((slug) => ({ slug }))
       const normalizedSportsTags = toOptionalStringArray(eventRow.sports_tags)
       const hasSportsSlugInputs =
         Boolean(eventRow.sports_sport_slug?.trim()) ||
