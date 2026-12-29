@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test'
 
 import type { Event } from '@/types'
 
-import { resolveEventHeaderTaxonomy } from '@/lib/event-header-taxonomy'
 import { resolveEventHeaderSubcategoryHref } from '@/lib/event-header-routing'
+import { resolveEventHeaderTaxonomy } from '@/lib/event-header-taxonomy'
 
 describe('event header routing', () => {
   it('routes unstructured Sports children to prediction results', () => {
@@ -55,7 +55,10 @@ describe('event header taxonomy', () => {
   })
 
   it('uses only a fallback associated with the resolved main category', () => {
-    expect(resolveEventHeaderTaxonomy({ event, tags, childParentMap: { bitcoin: 'crypto', brazil: 'politics' } })?.subcategory).toEqual({
+    expect(
+      resolveEventHeaderTaxonomy({ event, tags, childParentMap: { bitcoin: 'crypto', brazil: 'politics' } })
+        ?.subcategory,
+    ).toEqual({
       href: null,
       label: 'Brazil',
     })

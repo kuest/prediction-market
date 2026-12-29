@@ -135,7 +135,11 @@ describe('platform layout navigation', () => {
       { name: 'Bitcoin', slug: 'bitcoin', count: 1 },
     ])
     expect(mocks.getMainTags).toHaveBeenCalledWith('en')
-    expect(mocks.cacheTag).toHaveBeenCalledWith(cacheTags.mainTags('en'), cacheTags.mainTagStructure, cacheTags.mainTagCounts)
+    expect(mocks.cacheTag).toHaveBeenCalledWith(
+      cacheTags.mainTags('en'),
+      cacheTags.mainTagStructure,
+      cacheTags.mainTagCounts,
+    )
     expect(mocks.getMainTagStructure).not.toHaveBeenCalled()
   })
 

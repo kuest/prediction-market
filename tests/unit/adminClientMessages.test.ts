@@ -44,6 +44,8 @@ it('partitions the admin supplement without duplicating public or unknown messag
   const messages = { private: 'Admin', shared: 'Both', unknown: 'New' }
   const ids = new Set(['private'])
   expect(selectAdminClientMessages(messages, ids)).toEqual({ private: 'Admin' })
-  expect({ ...selectPublicClientMessages(messages, ids), ...selectAdminClientMessages(messages, ids) }).toEqual(messages)
+  expect({ ...selectPublicClientMessages(messages, ids), ...selectAdminClientMessages(messages, ids) }).toEqual(
+    messages,
+  )
   expect(selectAdminClientMessages(messages, new Set())).toEqual({})
 })

@@ -56,7 +56,9 @@ export function resolveEventHeaderTaxonomy({
     navigationMainTag?.childs.find((child) => nonMainEventTagSlugs.has(normalizeTagSlug(child.slug))) ?? null
   const fallbackSubcategory = matchedSubcategory
     ? null
-    : nonMainEventTags.find((tag) => Boolean(resolvedMainSlug) && normalizeTagSlug(childParentMap[tag.slug]) === resolvedMainSlug) ?? null
+    : (nonMainEventTags.find(
+        (tag) => Boolean(resolvedMainSlug) && normalizeTagSlug(childParentMap[tag.slug]) === resolvedMainSlug,
+      ) ?? null)
 
   return {
     category: {

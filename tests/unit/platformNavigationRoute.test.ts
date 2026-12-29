@@ -25,7 +25,10 @@ describe('platform navigation route', () => {
   })
 
   it.each(['PT', ' pt '])('accepts normalized supported locale %j', async (locale) => {
-    expect((await GET(new Request(`https://example.com/api/platform/navigation?locale=${encodeURIComponent(locale)}`))).status).toBe(200)
+    expect(
+      (await GET(new Request(`https://example.com/api/platform/navigation?locale=${encodeURIComponent(locale)}`)))
+        .status,
+    ).toBe(200)
     expect(mocks.loadPlatformMainTags).toHaveBeenCalledWith('pt')
   })
 

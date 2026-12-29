@@ -38,9 +38,12 @@ describe('category changes and shared series visibility', () => {
     expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.mainTagStructure)
     expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.mainTagCounts)
   })
-  it.each([{ is_main_category: true }, { is_hidden: false }])('invalidates nav structure and counts for %o', async (input) => {
-    expect((await updateCategoryAction(1, input)).success).toBe(true)
-    expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagStructure)
-    expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagCounts)
-  })
+  it.each([{ is_main_category: true }, { is_hidden: false }])(
+    'invalidates nav structure and counts for %o',
+    async (input) => {
+      expect((await updateCategoryAction(1, input)).success).toBe(true)
+      expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagStructure)
+      expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagCounts)
+    },
+  )
 })
