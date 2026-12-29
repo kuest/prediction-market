@@ -37,6 +37,7 @@ interface SellPositionModalProps {
   avgPriceCents: number | null
   receiveAmount: number | null
   sellBids?: NormalizedBookLevel[]
+  isTradeReady?: boolean
   onCashOut: (shares: number) => void
   onEditOrder: (shares: number) => void
   onSharesChange?: (shares: number) => void
@@ -126,6 +127,7 @@ export default function SellPositionModal({
   avgPriceCents,
   receiveAmount,
   sellBids = [],
+  isTradeReady = true,
   onCashOut,
   onEditOrder,
   onSharesChange,
@@ -159,7 +161,7 @@ export default function SellPositionModal({
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
-  const canCashOut = sellPreview.filledShares > 0 && sellPreview.receiveAmount > 0
+  const canCashOut = isTradeReady && sellPreview.filledShares > 0 && sellPreview.receiveAmount > 0
 
   const body = (
     <div className="space-y-6">
@@ -245,6 +247,7 @@ export default function SellPositionModal({
             variant="outline"
             className="h-11 border-border/70 bg-transparent text-sm font-semibold text-foreground hover:bg-muted/40"
             onClick={() => onEditOrder(selectedShares)}
+            disabled={!isTradeReady}
           >
             {t('Edit order')}
           </Button>

@@ -32,10 +32,12 @@ import { usePublicPositionsQuery } from '@/app/[locale]/(platform)/profile/_hook
 import {
   buildMergeableMarkets,
   calculatePositionsTotals,
+  fetchMarketMetadataSummary,
   getDefaultSortDirection,
   getOutcomeLabel,
   isActiveUserPositionsQueryKeyForAddress,
   matchesPositionsSearchQuery,
+  resolvePositionSellMetadata,
   sortPositions,
 } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import { useAppKit } from '@/hooks/useAppKit'
@@ -73,7 +75,8 @@ interface SellModalPayload {
   receiveAmount: number | null
   sellBids: NormalizedBookLevel[]
   tokenId: string | null
-  isNegRisk: boolean
+  isNegRisk: boolean | null
+  outcomeIndex: number | null
 }
 
 function useUserTradingContext(userAddress: string) {
@@ -346,16 +349,6 @@ function useRetryInitialLoad({
   }, [refetch, resetLoadMoreState, retryCount, setRetryCountState, userAddress])
 }
 
-function useResolveOutcomeIndex() {
-  return useCallback((position: PublicPosition) => {
-    if (typeof position.outcomeIndex === 'number') {
-      return position.outcomeIndex
-    }
-
-    return getOutcomeLabel(position).toLowerCase().includes('no') ? OUTCOME_INDEX.NO : OUTCOME_INDEX.YES
-  }, [])
-}
-
 function useSellPositionFlow({
   clobUrl,
   userAddress,
@@ -369,7 +362,6 @@ function useSellPositionFlow({
   openTradeRequirements,
   runWithSignaturePrompt,
   signTypedDataAsync,
-  resolveOutcomeIndex,
   translate,
   locale,
 }: {
@@ -385,7 +377,6 @@ function useSellPositionFlow({
   openTradeRequirements: (options?: { forceTradingAuth?: boolean }) => void
   runWithSignaturePrompt: ReturnType<typeof useSignaturePromptRunner>['runWithSignaturePrompt']
   signTypedDataAsync: ReturnType<typeof useSignTypedData>['signTypedDataAsync']
-  resolveOutcomeIndex: (position: PublicPosition) => number
   translate: (message: string, values?: Record<string, string | number | Date>) => string
   locale: string
 }) {
@@ -402,7 +393,6 @@ function useSellPositionFlow({
 
       const requestId = sellRequestIdRef.current + 1
       sellRequestIdRef.current = requestId
-      const resolvedOutcomeIndex = resolveOutcomeIndex(position)
 
       setSellModalPayload({
         position,
@@ -411,44 +401,31 @@ function useSellPositionFlow({
         avgPriceCents: null,
         receiveAmount: null,
         sellBids: [],
-        tokenId: position.asset ?? null,
-        isNegRisk: false,
+        tokenId: null,
+        isNegRisk: null,
+        outcomeIndex: null,
       })
 
       const eventSlug = position.eventSlug || position.slug
-      let tokenId = position.asset ?? null
-      let isNegRisk = false
-
-      if (eventSlug && position.conditionId) {
-        try {
-          const response = await fetch(
-            `/api/events/${encodeURIComponent(eventSlug)}/market-metadata?conditionId=${encodeURIComponent(position.conditionId)}`,
-          )
-          if (response.ok) {
-            const payload = await response.json()
-            const outcomes = payload?.data?.outcomes ?? []
-            isNegRisk = Boolean(payload?.data?.event_enable_neg_risk || payload?.data?.neg_risk)
-            const matchedOutcome = outcomes.find(
-              (outcome: { outcome_index?: number }) => outcome.outcome_index === resolvedOutcomeIndex,
-            )
-            tokenId = matchedOutcome?.token_id ?? tokenId
-            setSellModalPayload((current) => {
-              if (!current || current.position.id !== position.id || sellRequestIdRef.current !== requestId) {
-                return current
-              }
-              return {
-                ...current,
-                tokenId,
-                isNegRisk,
-              }
-            })
-          }
-        } catch (error) {
-          console.error('Failed to resolve token id for sell preview.', error)
+      let tokenId: string
+      try {
+        if (!eventSlug || !position.conditionId) {
+          throw new Error('Missing market metadata identity')
         }
-      }
-
-      if (!tokenId) {
+        const metadata = await fetchMarketMetadataSummary(eventSlug, position.conditionId)
+        const verified = resolvePositionSellMetadata(position, metadata)
+        if (sellRequestIdRef.current !== requestId) {
+          return
+        }
+        tokenId = verified.tokenId
+        setSellModalPayload((current) => {
+          if (!current || current.position.id !== position.id || sellRequestIdRef.current !== requestId) {
+            return current
+          }
+          return { ...current, ...verified }
+        })
+      } catch (error) {
+        console.error('Failed to resolve token id for sell preview.', error)
         if (sellRequestIdRef.current === requestId) {
           setSellModalPayload(null)
           handleOrderErrorFeedback(translate('Sell unavailable'), translate('Market data is unavailable.'))
@@ -485,11 +462,12 @@ function useSellPositionFlow({
         }
       }
     },
-    [clobUrl, resolveOutcomeIndex, translate],
+    [clobUrl, translate],
   )
 
   const handleSellModalChange = useCallback((open: boolean) => {
     if (!open) {
+      sellRequestIdRef.current++
       setSellModalPayload(null)
     }
   }, [])
@@ -500,21 +478,23 @@ function useSellPositionFlow({
         return
       }
 
-      const { position, shares } = sellModalPayload
+      const { position, shares, outcomeIndex } = sellModalPayload
       const eventSlug = position.eventSlug || position.slug
       if (!eventSlug) {
         setSellModalPayload(null)
         return
       }
 
-      const resolvedOutcomeIndex = resolveOutcomeIndex(position)
+      if (outcomeIndex === null) {
+        return
+      }
       const targetShares =
         typeof sharesOverride === 'number' && Number.isFinite(sharesOverride) ? sharesOverride : shares
 
       const params = new URLSearchParams()
       params.set('side', 'SELL')
       params.set('orderType', 'Market')
-      params.set('outcomeIndex', resolvedOutcomeIndex.toString())
+      params.set('outcomeIndex', outcomeIndex.toString())
       params.set('shares', formatAmountInputValue(targetShares, { roundingMode: 'floor' }))
       if (position.conditionId) {
         params.set('conditionId', position.conditionId)
@@ -523,7 +503,7 @@ function useSellPositionFlow({
       setSellModalPayload(null)
       router.push(`/event/${eventSlug}?${params.toString()}`)
     },
-    [resolveOutcomeIndex, router, sellModalPayload],
+    [router, sellModalPayload],
   )
 
   const handleCashOut = useCallback(
@@ -532,7 +512,11 @@ function useSellPositionFlow({
         return
       }
 
-      const { position, tokenId, isNegRisk, sellBids } = sellModalPayload
+      const { position, tokenId, isNegRisk, outcomeIndex, sellBids } = sellModalPayload
+      if (isNegRisk === null || outcomeIndex === null || !tokenId) {
+        handleOrderErrorFeedback(translate('Sell unavailable'), translate('Market data is unavailable.'))
+        return
+      }
       const eventSlug = position.eventSlug || position.slug
       const normalizedSharesToSell = Number.isFinite(sharesToSell) ? Number(sharesToSell.toFixed(4)) : 0
       const fill = calculateMarketFill(ORDER_SIDE.SELL, normalizedSharesToSell, sellBids, [])
@@ -578,7 +562,6 @@ function useSellPositionFlow({
         return
       }
 
-      const outcomeIndex = resolveOutcomeIndex(position)
       const outcomeText = getOutcomeLabel(position)
       const timestamp = new Date().toISOString()
       const [{ buildOrderPayload, submitOrder }, { signOrderPayload }] = await Promise.all([
@@ -720,7 +703,6 @@ function useSellPositionFlow({
       makerAddress,
       openWalletModal,
       queryClient,
-      resolveOutcomeIndex,
       runWithSignaturePrompt,
       sellModalPayload,
       signTypedDataAsync,
@@ -810,8 +792,6 @@ export default function PublicPositionsList({ userAddress }: PublicPositionsList
 
   const shareCardPayload = useShareCardPayload({ sharePosition, user })
 
-  const resolveOutcomeIndex = useResolveOutcomeIndex()
-
   const { sellModalPayload, handleSellClick, handleSellModalChange, handleEditOrder, handleCashOut } =
     useSellPositionFlow({
       clobUrl,
@@ -826,7 +806,6 @@ export default function PublicPositionsList({ userAddress }: PublicPositionsList
       openTradeRequirements,
       runWithSignaturePrompt,
       signTypedDataAsync,
-      resolveOutcomeIndex,
       translate: translateFeedback,
       locale,
     })
@@ -944,6 +923,11 @@ export default function PublicPositionsList({ userAddress }: PublicPositionsList
           avgPriceCents={sellModalPayload.avgPriceCents}
           receiveAmount={sellModalPayload.receiveAmount}
           sellBids={sellModalPayload.sellBids}
+          isTradeReady={
+            sellModalPayload.tokenId !== null &&
+            sellModalPayload.outcomeIndex !== null &&
+            sellModalPayload.isNegRisk !== null
+          }
           onCashOut={handleCashOut}
           onEditOrder={handleEditOrder}
         />

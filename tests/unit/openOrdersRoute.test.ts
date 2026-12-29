@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
+
 import { hoisted, stubEnv, stubGlobal, unstubAllEnvs, unstubAllGlobals } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -334,6 +337,7 @@ describe('open orders routes', () => {
     )
 
     expect(response.status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'cond-2')
     await expect(response.json()).resolves.toEqual({
       data: [
         {
@@ -369,5 +373,189 @@ describe('open orders routes', () => {
         method: 'GET',
       }),
     )
+  })
+
+  function authenticatedUser() {
+    mocks.getCurrentUser.mockResolvedValueOnce({ id: 'user-1', address: address('01') })
+    mocks.getUserTradingAuthSecrets.mockResolvedValueOnce({
+      clob: { key: 'api-key', secret: 'secret', passphrase: 'passphrase' },
+    })
+  }
+
+  const knownMarket = {
+    condition_id: 'cond-1',
+    title: 'Market',
+    slug: 'market',
+    is_active: true,
+    is_resolved: false,
+    outcomes: [{ token_id: 'token-1', outcome_text: 'Yes', outcome_index: 0 }],
+  }
+  const order = {
+    id: 'id-1',
+    market: 'cond-1',
+    side: 'SELL',
+    asset_id: 'token-1',
+    original_size: '2',
+    size_matched: '1',
+    price: '0.5',
+    created_at: '2026-05-23T00:00:00.000Z',
+  }
+
+  async function eventOrders(query = '') {
+    const { GET } = await import('@/app/api/events/[slug]/open-orders/route')
+    return GET(new Request(`https://example.com/api/events/event-slug/open-orders${query}`), {
+      params: Promise.resolve({ slug: 'event-slug' }),
+    })
+  }
+
+  async function portfolioOrders(query = '') {
+    const { GET } = await import('@/app/api/open-orders/route')
+    return GET(new Request(`https://example.com/api/open-orders${query}`))
+  }
+
+  it.each([eventOrders, portfolioOrders])(
+    'distinguishes missing session from auth database failure',
+    async (request) => {
+      mocks.getCurrentUser.mockResolvedValueOnce(null)
+      expect((await request()).status).toBe(401)
+      mocks.getCurrentUser.mockRejectedValueOnce(new AuthenticationUnavailableError())
+      expect((await request()).status).toBe(503)
+      expect(mocks.getCurrentUser).toHaveBeenCalledWith({ minimal: true, throwOnError: true })
+      expect(mocks.fetch).not.toHaveBeenCalled()
+    },
+  )
+
+  it('returns 503 for event metadata read failure without making a CLOB request', async () => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: null, error: 'temporary error' })
+    expect((await eventOrders('?conditionId=cond-1')).status).toBe(503)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'cond-1')
+  })
+
+  it.each([
+    { data: null, error: EVENT_NOT_FOUND },
+    { data: [], error: null },
+  ])('returns 404 for confirmed absent condition or event without making a CLOB request', async (result) => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce(result)
+    expect((await eventOrders('?conditionId=cond-1')).status).toBe(404)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it('hydrates only current-page market IDs and preserves event scope and pagination', async () => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [order, { ...order, id: 'outside', market: 'cond-other' }], next_cursor: 'MTAw' }),
+    })
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [knownMarket], error: null })
+    const response = await eventOrders('?next_cursor=MA==')
+    expect(response.status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', ['cond-1', 'cond-other'])
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledTimes(1)
+    const payload = await response.json()
+    expect(payload.next_cursor).toBe('MTAw')
+    expect(payload.data.map((item: { id: string }) => item.id)).toEqual(['id-1'])
+  })
+
+  it('preserves an empty page cursor and validates event existence without market hydration', async () => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [], next_cursor: 'LTE=' }) })
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [], error: null })
+    const response = await eventOrders()
+    expect(response.status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', [])
+    await expect(response.json()).resolves.toEqual({ data: [], next_cursor: 'LTE=' })
+  })
+
+  it('does not turn a portfolio metadata database failure into empty orders', async () => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [order] })
+    mocks.runQuery.mockResolvedValueOnce({ data: null, error: 'temporary error' })
+    expect((await portfolioOrders()).status).toBe(503)
+  })
+
+  it('keeps genuine white-label absent markets filtered without losing cursor', async () => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [order], next_cursor: 'MTAw' }) })
+    mocks.findMany.mockResolvedValueOnce([])
+    const response = await portfolioOrders()
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ data: [], next_cursor: 'MTAw' })
+  })
+
+  it.each([
+    null,
+    {},
+    { data: [] },
+    { data: null, next_cursor: 'LTE=' },
+    { data: [], next_cursor: 1 },
+    { data: [{ ...order, original_size: 'not a number' }], next_cursor: 'LTE=' },
+  ])('rejects malformed CLOB responses instead of treating them as empty orders', async (payload) => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => payload })
+    expect((await portfolioOrders()).status).toBe(502)
+    expect(mocks.findMany).not.toHaveBeenCalled()
+  })
+
+  it('rejects CLOB response for wrong explicitly scoped condition', async () => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [knownMarket], error: null })
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, market: 'outside' }] })
+    expect((await eventOrders('?conditionId=cond-1')).status).toBe(502)
+  })
+
+  it('rejects unknown token or token from another condition rather than assuming Yes', async () => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [knownMarket], error: null })
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, asset_id: 'unknown' }] })
+    expect((await eventOrders('?conditionId=cond-1')).status).toBe(503)
+  })
+
+  it('public market metadata request filters condition and distinguishes missing event from DB failure', async () => {
+    const { GET } = await import('@/app/api/events/[slug]/market-metadata/route')
+    const request = new Request('https://example.com/api/events/event-slug/market-metadata?conditionId=COND-1')
+    const params = { params: Promise.resolve({ slug: 'event-slug' }) }
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [knownMarket], error: null })
+    expect((await GET(request, params)).status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'COND-1')
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: [], error: null })
+    expect((await GET(request, params)).status).toBe(404)
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: null, error: EVENT_NOT_FOUND })
+    expect((await GET(request, params)).status).toBe(404)
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({ data: null, error: 'Temporary error' })
+    expect((await GET(request, params)).status).toBe(503)
+  })
+
+  it('preserves mixed-case requested ID and uses the actual market ID for the scoped CLOB request', async () => {
+    authenticatedUser()
+    mocks.getEventMarketMetadata.mockResolvedValueOnce({
+      data: [{ ...knownMarket, condition_id: 'Cond-1' }],
+      error: null,
+    })
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => [{ ...order, created_at: 1780000000, market: 'COND-1' }],
+    })
+    const response = await eventOrders('?conditionId=COND-1')
+    expect(response.status).toBe(200)
+    expect(mocks.getEventMarketMetadata).toHaveBeenCalledWith('event-slug', 'COND-1')
+    expect(mocks.fetch).toHaveBeenCalledWith('https://clob.local/data/orders?market=Cond-1', expect.any(Object))
+    const payload = await response.json()
+    expect(payload.data[0].created_at).toBe(new Date(1780000000 * 1000).toISOString())
+  })
+
+  it.each([null, undefined, 'NaN', -0.01, 1.1])('rejects missing or invalid CLOB price: %s', async (price) => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, price }] })
+    expect((await portfolioOrders()).status).toBe(502)
+    expect(mocks.findMany).not.toHaveBeenCalled()
+  })
+
+  it.each([NaN, Infinity, 1e20])('rejects invalid numeric CLOB timestamp: %s', async (createdAt) => {
+    authenticatedUser()
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ ...order, created_at: createdAt }] })
+    expect((await portfolioOrders()).status).toBe(502)
   })
 })

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
+
 import { hoisted } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -74,5 +76,16 @@ describe('userRepository.getCurrentUser', () => {
         theme: 'light',
       },
     })
+  })
+
+  it('distinguishes temporary auth failure from missing session when requested', async () => {
+    mocks.getSession.mockResolvedValueOnce(null)
+    expect(await UserRepository.getCurrentUser({ minimal: true, throwOnError: true })).toBeNull()
+    mocks.getSession.mockRejectedValueOnce(new Error('database failed'))
+    await expect(UserRepository.getCurrentUser({ minimal: true, throwOnError: true })).rejects.toBeInstanceOf(
+      AuthenticationUnavailableError,
+    )
+    mocks.getSession.mockRejectedValueOnce(new Error('database failed'))
+    expect(await UserRepository.getCurrentUser({ minimal: true })).toBeNull()
   })
 })

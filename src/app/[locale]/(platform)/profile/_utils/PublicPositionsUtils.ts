@@ -13,7 +13,6 @@ import type {
 } from '@/app/[locale]/(platform)/profile/_types/PublicPositionsTypes'
 import type { ViemRpcUrls } from '@/lib/viem-network'
 
-import { fetchUserOpenOrders } from '@/app/[locale]/(platform)/event/[slug]/_hooks/useUserOpenOrdersQuery'
 import { createConditionalTokenBalanceClient, normalizeSharesFromBalance } from '@/lib/conditional-token-balances'
 import { MICRO_UNIT, OUTCOME_INDEX } from '@/lib/constants'
 import { CONDITIONAL_TOKENS_CONTRACT } from '@/lib/contracts'
@@ -478,14 +477,6 @@ export function buildMergeableMarkets(positions: PublicPosition[]): MergeableMar
   return markets
 }
 
-function normalizeOrderShares(value: number) {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric <= 0) {
-    return 0
-  }
-  return numeric > 100_000 ? numeric / MICRO_UNIT : numeric
-}
-
 interface MarketMetadataSummary {
   outcomeMap: Record<number, string>
   isNegRisk: boolean
@@ -496,128 +487,196 @@ export interface ConditionAvailability {
   isNegRisk: boolean
 }
 
-async function fetchMarketMetadataSummary(eventSlug: string, conditionId: string): Promise<MarketMetadataSummary> {
+export async function fetchMarketMetadataSummary(
+  eventSlug: string,
+  conditionId: string,
+): Promise<MarketMetadataSummary> {
   const response = await fetch(
     `/api/events/${encodeURIComponent(eventSlug)}/market-metadata?conditionId=${encodeURIComponent(conditionId)}`,
   )
-
   if (!response.ok) {
     throw new Error('Failed to fetch market metadata')
   }
 
-  const payload = await response.json().catch(() => null)
-  const market = payload?.data
-  const outcomes = market?.outcomes ?? []
+  const market = (await response.json())?.data
+  if (
+    !market ||
+    typeof market.condition_id !== 'string' ||
+    market.condition_id.toLowerCase() !== conditionId.toLowerCase() ||
+    typeof market.neg_risk !== 'boolean' ||
+    !Array.isArray(market.outcomes)
+  ) {
+    throw new Error('Invalid market metadata')
+  }
+
   const outcomeMap: Record<number, string> = {}
-
-  outcomes.forEach((outcome: { token_id?: string; outcome_index?: number | string | null }) => {
-    const outcomeIndex = parseNumber(outcome?.outcome_index ?? null)
+  for (const outcome of market.outcomes) {
+    const index = outcome?.outcome_index
     const tokenId = normalizeAsset(outcome?.token_id)
-    if (!Number.isFinite(outcomeIndex) || !tokenId) {
-      return
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      !tokenId ||
+      outcomeMap[index] !== undefined ||
+      Object.values(outcomeMap).includes(tokenId)
+    ) {
+      throw new Error('Invalid market outcome mapping')
     }
-    outcomeMap[outcomeIndex] = tokenId
-  })
+    outcomeMap[index] = tokenId
+  }
 
+  return { outcomeMap, isNegRisk: market.neg_risk }
+}
+
+export function resolvePositionSellMetadata(position: PublicPosition, metadata: MarketMetadataSummary) {
+  const asset = normalizeAsset(position.asset)
+  const indexedOutcome = position.outcomeIndex
+  const matchedEntry = asset
+    ? Object.entries(metadata.outcomeMap).find(([, tokenId]) => tokenId === asset)
+    : indexedOutcome == null
+      ? undefined
+      : Object.entries(metadata.outcomeMap).find(([index]) => Number(index) === indexedOutcome)
+  if (!matchedEntry || (indexedOutcome != null && indexedOutcome !== Number(matchedEntry[0]))) {
+    throw new Error('Market outcome could not be verified')
+  }
   return {
-    outcomeMap,
-    isNegRisk: Boolean(market?.neg_risk),
+    tokenId: matchedEntry[1],
+    outcomeIndex: Number(matchedEntry[0]),
+    isNegRisk: metadata.isNegRisk,
   }
 }
 
 export async function fetchLockedSharesByCondition(
   markets: MergeableMarket[],
 ): Promise<Record<string, ConditionAvailability>> {
-  const uniqueKeys = Array.from(
+  const uniqueMarkets = Array.from(
     new Map(
-      markets
-        .filter((market) => market.conditionId && market.eventSlug)
-        .map((market) => [
-          `${market.eventSlug}:${market.conditionId}`,
-          { eventSlug: market.eventSlug!, conditionId: market.conditionId },
-        ]),
+      markets.filter((market) => market.conditionId && market.eventSlug).map((market) => [market.conditionId, market]),
     ).values(),
   )
-
-  const expectedAssetsByCondition = new Map<string, [string, string]>()
-  markets.forEach((market) => {
-    if (market.conditionId && Array.isArray(market.outcomeAssets) && market.outcomeAssets.length === 2) {
-      expectedAssetsByCondition.set(market.conditionId, market.outcomeAssets)
-    }
-  })
-
   const availabilityByCondition: Record<string, ConditionAvailability> = {}
+  let nextMarketIndex = 0
 
-  await Promise.all(
-    uniqueKeys.map(async ({ eventSlug, conditionId }) => {
+  async function fetchConditionAvailability() {
+    while (nextMarketIndex < uniqueMarkets.length) {
+      const { eventSlug, conditionId, outcomeAssets } = uniqueMarkets[nextMarketIndex++]
       try {
-        const { outcomeMap: outcomeAssetMap, isNegRisk } = await fetchMarketMetadataSummary(eventSlug, conditionId)
-        const expectedAssets = expectedAssetsByCondition.get(conditionId)
-        if (!expectedAssets) {
-          throw new Error(`Missing outcome assets for condition ${conditionId}`)
+        const { outcomeMap, isNegRisk } = await fetchMarketMetadataSummary(eventSlug, conditionId)
+        if (
+          outcomeAssets.length !== 2 ||
+          outcomeAssets[0] === outcomeAssets[1] ||
+          Object.keys(outcomeMap).length !== 2 ||
+          !outcomeMap[OUTCOME_INDEX.YES] ||
+          !outcomeMap[OUTCOME_INDEX.NO] ||
+          !outcomeAssets.every((asset) => Object.values(outcomeMap).includes(asset))
+        ) {
+          throw new Error('Incomplete outcome asset mapping')
         }
-
-        const availability = availabilityByCondition[conditionId] ?? {
-          lockedShares: {},
-          isNegRisk,
-        }
-        availability.isNegRisk = isNegRisk
-        availabilityByCondition[conditionId] = availability
-
-        const availableAssets = new Set(Object.values(outcomeAssetMap))
-        const hasAllAssets = expectedAssets.every((asset) => availableAssets.has(asset))
-        if (!hasAllAssets) {
-          throw new Error(`Incomplete outcome asset mapping for condition ${conditionId}`)
-        }
-
+        const lockedShares: ConditionShares = {}
         const seenCursors = new Set<string>()
         let nextCursor = 'MA=='
-        while (nextCursor && nextCursor !== 'LTE=' && !seenCursors.has(nextCursor)) {
+        while (nextCursor && nextCursor !== 'LTE=') {
+          if (seenCursors.has(nextCursor)) {
+            throw new Error('Repeated open orders cursor')
+          }
           seenCursors.add(nextCursor)
-          const openOrdersPage = await fetchUserOpenOrders({
-            pageParam: nextCursor,
-            eventSlug,
-            conditionId,
+          const params = new URLSearchParams({ next_cursor: nextCursor, conditionId })
+          const response = await fetch(`/api/events/${encodeURIComponent(eventSlug)}/open-orders?${params}`, {
+            cache: 'no-store',
           })
-
-          openOrdersPage.data.forEach((order) => {
+          if (!response.ok) {
+            throw new Error('Failed to fetch open orders')
+          }
+          const page = await response.json()
+          if (!Array.isArray(page?.data) || typeof page.next_cursor !== 'string') {
+            throw new Error('Incomplete open orders response')
+          }
+          for (const order of page.data) {
+            if (
+              order?.market?.condition_id?.toLowerCase() !== conditionId.toLowerCase() ||
+              (order.side !== 'buy' && order.side !== 'sell')
+            ) {
+              throw new Error('Invalid open order')
+            }
             if (order.side !== 'sell') {
-              return
+              continue
             }
-
-            const totalShares = Math.max(
-              normalizeOrderShares(order.maker_amount),
-              normalizeOrderShares(order.taker_amount),
-            )
-            const filledShares = normalizeOrderShares(order.size_matched)
-            const remainingShares = Math.max(totalShares - Math.min(filledShares, totalShares), 0)
-            if (remainingShares <= 0) {
-              return
+            const total = order.maker_amount
+            const filled = order.size_matched
+            const asset = outcomeMap[order.outcome?.index]
+            if (
+              !Number.isSafeInteger(total) ||
+              total <= 0 ||
+              !Number.isSafeInteger(filled) ||
+              filled < 0 ||
+              filled > total ||
+              !asset
+            ) {
+              throw new Error('Invalid locked share amount')
             }
-
-            const outcomeIndexValue = parseNumber(order.outcome?.index as number | string | null | undefined)
-            if (!Number.isFinite(outcomeIndexValue)) {
-              return
-            }
-
-            const assetKey = outcomeAssetMap[outcomeIndexValue]
-            if (!assetKey) {
-              return
-            }
-
-            const bucket = availability.lockedShares
-            bucket[assetKey] = (bucket[assetKey] ?? 0) + remainingShares
-          })
-
-          nextCursor = openOrdersPage.next_cursor
+            lockedShares[asset] = (lockedShares[asset] ?? 0) + (total - filled) / MICRO_UNIT
+          }
+          nextCursor = page.next_cursor
         }
+        availabilityByCondition[conditionId] = { lockedShares, isNegRisk }
       } catch (error) {
         console.error('Failed to fetch open orders for mergeable lock calculation.', error)
       }
-    }),
-  )
+    }
+  }
 
+  await Promise.all(Array.from({ length: Math.min(uniqueMarkets.length, 4) }, () => fetchConditionAvailability()))
   return availabilityByCondition
+}
+
+export interface PreparedMerge {
+  conditionId: string
+  mergeAmount: number
+  isNegRisk: boolean
+}
+
+export function prepareAvailableMerges(
+  markets: MergeableMarket[],
+  availabilityByCondition: Record<string, ConditionAvailability>,
+  onchainSharesByCondition: Record<string, Record<string, number>>,
+): PreparedMerge[] {
+  return markets
+    .filter(
+      (market) =>
+        market.mergeAmount > 0 &&
+        market.conditionId &&
+        Array.isArray(market.outcomeAssets) &&
+        market.outcomeAssets.length === 2,
+    )
+    .map((market) => {
+      const conditionId = market.conditionId as string
+      const onchainShares = onchainSharesByCondition[conditionId]
+      const availability = availabilityByCondition[conditionId]
+      if (!onchainShares || !availability) {
+        return null
+      }
+
+      const [firstOutcome, secondOutcome] = market.outcomeAssets
+      const locked = availability.lockedShares
+      if (!Number.isFinite(onchainShares[firstOutcome]) || !Number.isFinite(onchainShares[secondOutcome])) {
+        return null
+      }
+      const availableFirst = Math.max(0, onchainShares[firstOutcome] - (locked[firstOutcome] ?? 0))
+      const availableSecond = Math.max(0, onchainShares[secondOutcome] - (locked[secondOutcome] ?? 0))
+      const safeMergeAmount = Math.min(market.mergeAmount, availableFirst, availableSecond)
+      const normalizedMergeAmount = Math.floor(safeMergeAmount * 100 + 1e-8) / 100
+
+      if (!Number.isFinite(normalizedMergeAmount) || normalizedMergeAmount <= 0) {
+        return null
+      }
+
+      return {
+        conditionId,
+        mergeAmount: normalizedMergeAmount,
+        isNegRisk: availability.isNegRisk,
+      }
+    })
+    .filter((entry): entry is PreparedMerge => Boolean(entry))
 }
 
 export async function fetchOnchainSharesByCondition(
@@ -648,8 +707,11 @@ export async function fetchOnchainSharesByCondition(
   })) as bigint[]
 
   return descriptors.reduce<Record<string, Record<string, number>>>((acc, descriptor, index) => {
-    acc[descriptor.conditionId] ??= {}
-    acc[descriptor.conditionId][descriptor.asset] = normalizeSharesFromBalance(balances[index] ?? 0n)
+    const balance = balances[index]
+    if (typeof balance === 'bigint') {
+      acc[descriptor.conditionId] ??= {}
+      acc[descriptor.conditionId][descriptor.asset] = normalizeSharesFromBalance(balance)
+    }
     return acc
   }, {})
 }

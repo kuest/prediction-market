@@ -1,3 +1,4 @@
+import { unstable_rethrow } from 'next/navigation'
 import { ImageResponse } from 'next/og'
 
 import type { SupportedLocale } from '@/i18n/locales'
@@ -8,6 +9,8 @@ import { resolveOgThemePrimaryColor } from '@/app/api/og/_utils'
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from '@/i18n/locales'
 import { OUTCOME_INDEX } from '@/lib/constants'
 import { EventRepository } from '@/lib/db/queries/event'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
 import { formatCentsLabel, formatCompactCurrency, formatPercent } from '@/lib/formatters'
 import { fetchSafeOgImageDataUrl } from '@/lib/og-image-security'
 import { resolveOutcomeButtonTheme } from '@/lib/outcome-theme'
@@ -467,12 +470,23 @@ export async function GET(request: Request) {
     return new Response('Missing event slug.', { status: 400 })
   }
 
-  const [runtimeTheme, eventResult] = await Promise.all([
-    loadRuntimeThemeState(),
-    EventRepository.getEventBySlug(slug, '', locale),
-  ])
+  const startedAt = performance.now()
+  const result = await Promise.all([loadRuntimeThemeState(), EventRepository.getEventBySlug(slug, '', locale)]).catch(
+    (error) => {
+      unstable_rethrow(error)
+      logDatabaseQueryError(error, 'event open graph', performance.now() - startedAt)
+      return null
+    },
+  )
+  if (!result) {
+    return new Response('Event temporarily unavailable.', { status: 503, headers: { 'cache-control': 'no-store' } })
+  }
+  const [runtimeTheme, eventResult] = result
 
-  if (eventResult.error || !eventResult.data) {
+  if (eventResult.error !== EVENT_NOT_FOUND && (eventResult.error || !eventResult.data)) {
+    return new Response('Event temporarily unavailable.', { status: 503, headers: { 'cache-control': 'no-store' } })
+  }
+  if (!eventResult.data) {
     return new Response('Event not found.', { status: 404 })
   }
 

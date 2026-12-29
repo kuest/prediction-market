@@ -3,6 +3,7 @@ import * as actualViem from 'viem'
 
 import type { storeOrderAction, storeOrdersAction } from '@/app/[locale]/(platform)/event/[slug]/_actions/store-order'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { MAX_CLOB_BATCH_ORDERS, MAX_ORDER_SUBMISSION_ORDERS } from '@/lib/constants'
 import { TRADING_AUTH_REQUIRED_ERROR } from '@/lib/trading-auth/errors'
 
@@ -26,9 +27,12 @@ const mocks = hoisted(() => ({
   getUserTradingAuthSecrets: mock(),
   getExtracted: mock(),
   getCurrentUser: mock(),
-  createOrder: mock(),
+  createOrders: mock(),
+  after: mock(),
   fetch: mock(),
 }))
+
+void mock.module('next/server', () => ({ after: mocks.after }))
 
 void mock.module('next/cache', () => ({
   updateTag: mocks.updateTag,
@@ -62,7 +66,7 @@ void mock.module('@/lib/db/queries/user', () => ({
 }))
 
 void mock.module('@/lib/db/queries/order', () => ({
-  OrderRepository: { createOrder: (...args: any[]) => mocks.createOrder(...args) },
+  OrderRepository: { createOrders: (...args: any[]) => mocks.createOrders(...args) },
 }))
 
 describe('storeOrderAction', () => {
@@ -75,7 +79,8 @@ describe('storeOrderAction', () => {
     mocks.getExtracted.mockReset()
     mocks.getExtracted.mockResolvedValue((message: string) => message)
     mocks.getCurrentUser.mockReset()
-    mocks.createOrder.mockReset()
+    mocks.createOrders.mockReset().mockResolvedValue({ data: true, error: null })
+    mocks.after.mockReset()
     sumsubMocks.requireApproval.mockReset().mockResolvedValue({ allowed: true })
   })
 
@@ -108,6 +113,35 @@ describe('storeOrderAction', () => {
     }
   }
 
+  it('reports an auth dependency failure as temporary without submitting any order', async () => {
+    mocks.getCurrentUser.mockRejectedValue(new AuthenticationUnavailableError())
+    const fetchMock = mock()
+    globalThis.fetch = fetchMock as any
+    const { storeOrderAction, storeOrdersAction } =
+      await import('@/app/[locale]/(platform)/event/[slug]/_actions/store-order')
+    const error = 'Trading is temporarily unavailable. Please try again shortly.'
+    expect(await storeOrderAction(basePayload())).toEqual({ error })
+    expect(await storeOrdersAction([basePayload()])).toEqual({ error, results: null })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.getUserTradingAuthSecrets).not.toHaveBeenCalled()
+    expect(mocks.after).not.toHaveBeenCalled()
+  })
+
+  it('reports an unavailable KYC dependency as temporary and fails closed', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: 'user-1' })
+    sumsubMocks.requireApproval.mockResolvedValue({ allowed: false, settings: null })
+    const fetchMock = mock()
+    globalThis.fetch = fetchMock as any
+    const { storeOrderAction, storeOrdersAction } =
+      await import('@/app/[locale]/(platform)/event/[slug]/_actions/store-order')
+    const error = 'Trading is temporarily unavailable. Please try again shortly.'
+    expect(await storeOrderAction(basePayload())).toEqual({ error })
+    expect(await storeOrdersAction([basePayload()])).toEqual({ error, results: null })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.getUserTradingAuthSecrets).not.toHaveBeenCalled()
+    expect(mocks.after).not.toHaveBeenCalled()
+  })
+
   it('rejects unauthenticated users', async () => {
     process.env.CLOB_URL = 'https://clob.local'
     mocks.getCurrentUser.mockResolvedValueOnce(null)
@@ -115,7 +149,7 @@ describe('storeOrderAction', () => {
     const { storeOrderAction } = await import('@/app/[locale]/(platform)/event/[slug]/_actions/store-order')
     const result = await storeOrderAction(basePayload())
     expect(result).toEqual({ error: 'Unauthenticated.' })
-    expect(mocks.getCurrentUser).toHaveBeenCalledWith({ disableCookieCache: true, minimal: true })
+    expect(mocks.getCurrentUser).toHaveBeenCalledWith({ disableCookieCache: true, minimal: true, throwOnError: true })
   })
 
   it('blocks order storage before reading credentials or calling the CLOB', async () => {
@@ -131,7 +165,7 @@ describe('storeOrderAction', () => {
     })
     expect(mocks.getUserTradingAuthSecrets).not.toHaveBeenCalled()
     expect(fetchSpy).not.toHaveBeenCalled()
-    expect(mocks.createOrder).not.toHaveBeenCalled()
+    expect(mocks.createOrders).not.toHaveBeenCalled()
   })
 
   it('requires trading auth and Deposit Wallet', async () => {
@@ -300,16 +334,74 @@ describe('storeOrderAction', () => {
     expect(fetchMock).toHaveBeenCalled()
     expect(mocks.updateTag).toHaveBeenCalledTimes(2)
 
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(mocks.createOrders).not.toHaveBeenCalled()
+    expect(mocks.after).toHaveBeenCalledTimes(1)
+    await mocks.after.mock.calls[0][0]()
 
-    expect(mocks.createOrder).toHaveBeenCalledWith(
+    expect(mocks.createOrders).toHaveBeenCalledWith([
       expect.objectContaining({
         clob_order_id: 'clob-123',
         user_id: 'user-1',
         condition_id: 'cond-1',
         slug: 'event-1',
       }),
+    ])
+  })
+
+  it('keeps CLOB success when updating a local cache tag fails', async () => {
+    process.env.CLOB_URL = 'https://clob.local'
+    mocks.getCurrentUser.mockResolvedValueOnce({
+      id: 'user-1',
+      address: address('aa'),
+      deposit_wallet_address: address('01'),
+      settings: {},
+    })
+    mocks.getUserTradingAuthSecrets.mockResolvedValueOnce({ clob: { key: 'k', passphrase: 'p', secret: 's' } })
+    const fetchMock = mock().mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, orderID: 'accepted-id' })),
     )
+    globalThis.fetch = fetchMock as any
+    mocks.updateTag.mockImplementationOnce(() => {
+      throw new Error('cache failed')
+    })
+    const { storeOrderAction } = await import('@/app/[locale]/(platform)/event/[slug]/_actions/store-order')
+    expect(await storeOrderAction(basePayload())).toEqual({ error: null, orderId: 'accepted-id' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(mocks.updateTag).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a deferred repository error without retrying an accepted CLOB order', async () => {
+    process.env.CLOB_URL = 'https://clob.local'
+    const depositWallet = address('01')
+    mocks.getCurrentUser.mockResolvedValueOnce({
+      id: 'user-1',
+      address: address('aa'),
+      deposit_wallet_address: depositWallet,
+      settings: {},
+    })
+    mocks.getUserTradingAuthSecrets.mockResolvedValueOnce({ clob: { key: 'k', passphrase: 'p', secret: 's' } })
+    mocks.createOrders.mockResolvedValueOnce({ data: null, error: 'database unavailable' })
+    const fetchMock = mock().mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, orderID: 'accepted-id' })),
+    )
+    globalThis.fetch = fetchMock as any
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { storeOrderAction } = await import('@/app/[locale]/(platform)/event/[slug]/_actions/store-order')
+      expect(await storeOrderAction(basePayload())).toEqual({ error: null, orderId: 'accepted-id' })
+      expect(mocks.createOrders).not.toHaveBeenCalled()
+      await mocks.after.mock.calls[0][0]()
+      expect(errorSpy).toHaveBeenCalledWith(
+        'CLOB accepted orders, but local persistence failed.',
+        ['accepted-id'],
+        'database unavailable',
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(mocks.createOrders).toHaveBeenCalledTimes(1)
+      expect(mocks.updateTag).toHaveBeenCalledTimes(2)
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 
   it('retains actual FOK execution details without calling matching a confirmed settlement', async () => {
@@ -322,7 +414,7 @@ describe('storeOrderAction', () => {
       settings: {},
     })
     mocks.getUserTradingAuthSecrets.mockResolvedValueOnce({ clob: { key: 'k', passphrase: 'p', secret: 's' } })
-    mocks.createOrder.mockResolvedValueOnce({})
+    mocks.createOrders.mockResolvedValueOnce({})
     globalThis.fetch = mock().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -411,7 +503,14 @@ describe('storeOrderAction', () => {
       expect.any(String),
     )
     expect(mocks.updateTag).toHaveBeenCalledTimes(2)
-    expect(mocks.createOrder).toHaveBeenCalledTimes(2)
+    expect(mocks.createOrders).not.toHaveBeenCalled()
+    expect(mocks.after).toHaveBeenCalledTimes(1)
+    await mocks.after.mock.calls[0][0]()
+    expect(mocks.createOrders).toHaveBeenCalledTimes(1)
+    expect(mocks.createOrders.mock.calls[0][0].map((order: { clob_order_id: string }) => order.clob_order_id)).toEqual([
+      'yes-123',
+      'no-456',
+    ])
   })
 
   it('splits a twenty-eight order submission into CLOB batches of fifteen', async () => {
@@ -466,7 +565,10 @@ describe('storeOrderAction', () => {
     expect(result.results).toHaveLength(28)
     expect(requestBodies.map((batch) => batch.length)).toEqual([15, 13])
     expect(mocks.buildClobHmacSignature).toHaveBeenCalledTimes(2)
-    expect(mocks.createOrder).toHaveBeenCalledTimes(28)
+    expect(mocks.createOrders).not.toHaveBeenCalled()
+    expect(mocks.after).toHaveBeenCalledTimes(2)
+    await Promise.all(mocks.after.mock.calls.map(([task]) => task()))
+    expect(mocks.createOrders.mock.calls.map(([orders]) => orders.length)).toEqual([15, 13])
   })
 
   it('preserves first-batch successes when a later CLOB batch fails', async () => {
@@ -528,7 +630,10 @@ describe('storeOrderAction', () => {
         orderId: null,
       })),
     )
-    expect(mocks.createOrder).toHaveBeenCalledTimes(15)
+    expect(mocks.createOrders).not.toHaveBeenCalled()
+    expect(mocks.after).toHaveBeenCalledTimes(1)
+    await mocks.after.mock.calls[0][0]()
+    expect(mocks.createOrders.mock.calls[0][0]).toHaveLength(15)
   })
 
   it('returns a top-level error when every CLOB batch fails', async () => {
@@ -568,7 +673,7 @@ describe('storeOrderAction', () => {
       results: null,
     })
     expect(globalThis.fetch).toHaveBeenCalledTimes(2)
-    expect(mocks.createOrder).not.toHaveBeenCalled()
+    expect(mocks.createOrders).not.toHaveBeenCalled()
   })
 
   it('preserves warmup metadata on top-level batch failures', async () => {
@@ -677,7 +782,7 @@ describe('storeOrderAction', () => {
       results: null,
     })
     expect(mocks.getUserTradingAuthSecrets).not.toHaveBeenCalled()
-    expect(mocks.createOrder).not.toHaveBeenCalled()
+    expect(mocks.createOrders).not.toHaveBeenCalled()
   })
 
   it.each([null, undefined])('returns a validation error for malformed batch input: %s', async (payloads) => {

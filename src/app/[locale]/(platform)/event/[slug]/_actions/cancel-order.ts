@@ -1,8 +1,11 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
 import { z } from 'zod'
 
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -18,32 +21,33 @@ const CancelOrderSchema = z.object({
 })
 
 export async function cancelOrderAction(rawOrderId: string) {
-  const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true })
-  if (!user) {
-    return { error: UNAUTHENTICATED_ERROR }
-  }
-
-  const auth = await getUserTradingAuthSecrets(user.id)
-  if (!auth?.clob) {
-    return { error: TRADING_AUTH_REQUIRED_ERROR }
-  }
-  if (!user.deposit_wallet_address) {
-    return { error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
-  }
-
-  const parsed = CancelOrderSchema.safeParse({ orderId: rawOrderId })
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? 'Invalid order.' }
-  }
-
-  const method = 'DELETE'
-  const path = '/order'
-  const { clobUrl } = resolvePublicRuntimeEnv(process.env)
-  const body = JSON.stringify({ orderId: parsed.data.orderId })
-  const timestamp = Math.floor(Date.now() / 1000)
-  const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path, body)
-
+  const startedAt = performance.now()
   try {
+    const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
+    if (!user) {
+      return { error: UNAUTHENTICATED_ERROR }
+    }
+
+    const auth = await getUserTradingAuthSecrets(user.id)
+    if (!auth?.clob) {
+      return { error: TRADING_AUTH_REQUIRED_ERROR }
+    }
+    if (!user.deposit_wallet_address) {
+      return { error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
+    }
+
+    const parsed = CancelOrderSchema.safeParse({ orderId: rawOrderId })
+    if (!parsed.success) {
+      return { error: parsed.error.issues[0]?.message ?? 'Invalid order.' }
+    }
+
+    const method = 'DELETE'
+    const path = '/order'
+    const { clobUrl } = resolvePublicRuntimeEnv(process.env)
+    const body = JSON.stringify({ orderId: parsed.data.orderId })
+    const timestamp = Math.floor(Date.now() / 1000)
+    const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path, body)
+
     const response = await fetch(`${clobUrl}${path}`, {
       method,
       headers: {
@@ -87,7 +91,10 @@ export async function cancelOrderAction(rawOrderId: string) {
 
     return { error: null }
   } catch (error) {
-    console.error('Failed to cancel order.', error)
+    unstable_rethrow(error)
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      logDatabaseQueryError(error, 'cancelOrderAction', performance.now() - startedAt)
+    }
     return { error: DEFAULT_CANCEL_ORDER_ERROR_MESSAGE }
   }
 }

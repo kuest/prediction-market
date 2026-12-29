@@ -95,7 +95,7 @@ export function buildEventPageUrl({
   marketSlug,
   route,
 }: BuildEventPageMetadataOptions & {
-  route: Awaited<ReturnType<typeof loadEventPageShellData>>['route']
+  route: Omit<NonNullable<Awaited<ReturnType<typeof loadEventPageShellData>>['route']>, 'id' | 'title'> | null
 }) {
   const resolvedRoute = route ?? {
     slug: eventSlug,

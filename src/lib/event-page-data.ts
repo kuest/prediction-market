@@ -32,23 +32,19 @@ export async function resolveCanonicalEventSlugFromSportsPath(
   eventSlug: string,
   leagueSlug?: string | null,
 ) {
+  'use cache'
+  cacheTag(cacheTags.eventsList, cacheTags.sportsMenuStructure)
   const { data, error } = await EventRepository.getCanonicalEventSlugBySportsPath(sportSlug, eventSlug, leagueSlug)
   if (error && error !== EVENT_NOT_FOUND) {
     throw new Error('Failed to resolve sports event route')
   }
   if (!data?.slug) {
+    cacheLife(getEventPageCacheLife())
     return null
   }
-
+  cacheTag(cacheTags.event(data.slug))
+  cacheLife('max')
   return data.slug
-}
-
-async function getEventTitleBySlug(eventSlug: string, locale: SupportedLocale) {
-  const { data, error } = await EventRepository.getEventTitleBySlug(eventSlug, locale)
-  if (error && error !== EVENT_NOT_FOUND) {
-    throw new Error('Failed to load event title')
-  }
-  return data?.title ?? null
 }
 
 export async function getEventRouteBySlug(eventSlug: string, marketSlug?: string) {
@@ -152,11 +148,21 @@ export async function loadEventPageShellData(
   locale: SupportedLocale,
   marketSlug?: string,
 ): Promise<EventPageShellData> {
-  const [route, title, runtimeTheme] = await Promise.all([
-    getEventRouteBySlug(eventSlug, marketSlug),
-    getEventTitleBySlug(eventSlug, locale),
-    loadRuntimeThemeState(),
-  ])
+  const [route, runtimeTheme] = await Promise.all([getEventRouteBySlug(eventSlug, marketSlug), loadRuntimeThemeState()])
+
+  let title = route?.title ?? null
+  if (route && locale !== DEFAULT_LOCALE) {
+    const localized = await EventRepository.getLocalizedEventTitleById(
+      route.id,
+      eventSlug,
+      locale,
+      isFinalEventPageStatus(route.status),
+    )
+    if (localized.error) {
+      throw new Error('Failed to load event title')
+    }
+    title = localized.data ?? title
+  }
 
   return {
     route,

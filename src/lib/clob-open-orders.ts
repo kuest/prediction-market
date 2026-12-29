@@ -4,7 +4,7 @@ import { MICRO_UNIT } from '@/lib/constants'
 
 interface ClobOpenOrderLike {
   asset_id?: string | null
-  created_at: string
+  created_at: string | number
   expiration?: string | number | null
   id: string
   market?: string | null
@@ -17,7 +17,12 @@ interface ClobOpenOrderLike {
   status?: string | null
 }
 
+export class ClobOpenOrdersUnavailableError extends Error {}
+
+export class OpenOrderMetadataUnavailableError extends Error {}
+
 export interface OpenOrderOutcomeMeta {
+  conditionId: string
   index: number
   text: string
 }
@@ -45,6 +50,9 @@ export function mapClobOpenOrder<TMarket extends UserOpenOrder['market'], TOrder
   }
 
   const outcomeMeta = resolveClobOrderOutcome(order, outcomeMap)
+  if (!outcomeMeta || normalizeClobId(outcomeMeta.conditionId) !== normalizeClobId(order.market)) {
+    throw new OpenOrderMetadataUnavailableError('Open order outcome metadata is unavailable.')
+  }
   const side = order.side === 'SELL' ? 'sell' : 'buy'
   const priceValue = clampClobNumber(parseClobNumber(order.price), 0, 1)
   const totalShares = Math.max(parseClobNumber(order.original_size), 0)
@@ -61,11 +69,12 @@ export function mapClobOpenOrder<TMarket extends UserOpenOrder['market'], TOrder
     maker_amount: makerAmount,
     taker_amount: takerAmount,
     size_matched: Math.round(filledShares * MICRO_UNIT),
-    created_at: order.created_at,
+    created_at:
+      typeof order.created_at === 'number' ? new Date(order.created_at * 1000).toISOString() : order.created_at,
     expiration: typeof expiry === 'number' && Number.isFinite(expiry) ? expiry : null,
     outcome: {
-      index: outcomeMeta?.index ?? 0,
-      text: outcomeMeta?.text || '',
+      index: outcomeMeta.index,
+      text: outcomeMeta.text,
     },
     market: marketMeta,
   }
@@ -75,7 +84,7 @@ function resolveClobOrderOutcome<TOrder extends Pick<ClobOpenOrderLike, 'asset_i
   order: TOrder,
   outcomeMap: Map<string, OpenOrderOutcomeMeta>,
 ) {
-  const candidates = [order.asset_id, order.outcome]
+  const candidates = [order.asset_id || order.outcome]
 
   for (const candidate of candidates) {
     const normalized = normalizeClobId(candidate)
@@ -140,20 +149,45 @@ function clampClobNumber(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
 
+function isNonemptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isOrderQuantity(value: unknown): boolean {
+  return (typeof value === 'number' || isNonemptyString(value)) && Number.isFinite(Number(value)) && Number(value) >= 0
+}
+
+function isClobOpenOrder(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false
+  }
+  const order = value as Record<string, unknown>
+  return (
+    isNonemptyString(order.id) &&
+    isNonemptyString(order.market) &&
+    isNonemptyString(order.asset_id) &&
+    (isNonemptyString(order.created_at) ||
+      (typeof order.created_at === 'number' && Number.isFinite(new Date(order.created_at * 1000).getTime()))) &&
+    (order.side === 'BUY' || order.side === 'SELL') &&
+    isOrderQuantity(order.original_size) &&
+    isOrderQuantity(order.size_matched) &&
+    Number(order.size_matched) <= Number(order.original_size) &&
+    isOrderQuantity(order.price) &&
+    Number(order.price) <= 1
+  )
+}
+
 export function normalizeClobOpenOrdersResponse<TOrder>(result: unknown) {
-  if (Array.isArray(result)) {
-    return { data: result as TOrder[], next_cursor: '' }
+  const wrapped = result && typeof result === 'object' ? (result as Record<string, unknown>) : null
+  const data = Array.isArray(result) ? result : wrapped?.data
+  const nextCursor = Array.isArray(result) ? '' : wrapped?.next_cursor
+  if (
+    !Array.isArray(data) ||
+    typeof nextCursor !== 'string' ||
+    nextCursor !== nextCursor.trim() ||
+    data.some((order) => !isClobOpenOrder(order))
+  ) {
+    throw new ClobOpenOrdersUnavailableError('Invalid open orders response.')
   }
-
-  if (result && typeof result === 'object') {
-    const data = Array.isArray((result as { data?: unknown }).data) ? (result as { data: TOrder[] }).data : []
-    const next_cursor =
-      typeof (result as { next_cursor?: unknown }).next_cursor === 'string'
-        ? (result as { next_cursor: string }).next_cursor
-        : ''
-
-    return { data, next_cursor }
-  }
-
-  return { data: [] as TOrder[], next_cursor: '' }
+  return { data: data as TOrder[], next_cursor: nextCursor }
 }

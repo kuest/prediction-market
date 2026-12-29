@@ -1,6 +1,10 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
+
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import {
@@ -18,26 +22,27 @@ interface CancelAllOrdersResult {
 }
 
 export async function cancelAllOrdersAction(): Promise<CancelAllOrdersResult> {
-  const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true })
-  if (!user) {
-    return { cancelled: [], notCanceled: {}, error: UNAUTHENTICATED_ERROR }
-  }
-
-  const auth = await getUserTradingAuthSecrets(user.id)
-  if (!auth?.clob) {
-    return { cancelled: [], notCanceled: {}, error: TRADING_AUTH_REQUIRED_ERROR }
-  }
-  if (!user.deposit_wallet_address) {
-    return { cancelled: [], notCanceled: {}, error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
-  }
-
-  const method = 'DELETE'
-  const path = '/cancel-all'
-  const { clobUrl } = resolvePublicRuntimeEnv(process.env)
-  const timestamp = Math.floor(Date.now() / 1000)
-  const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path)
-
+  const startedAt = performance.now()
   try {
+    const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
+    if (!user) {
+      return { cancelled: [], notCanceled: {}, error: UNAUTHENTICATED_ERROR }
+    }
+
+    const auth = await getUserTradingAuthSecrets(user.id)
+    if (!auth?.clob) {
+      return { cancelled: [], notCanceled: {}, error: TRADING_AUTH_REQUIRED_ERROR }
+    }
+    if (!user.deposit_wallet_address) {
+      return { cancelled: [], notCanceled: {}, error: TRADING_DEPOSIT_WALLET_REQUIRED_ERROR }
+    }
+
+    const method = 'DELETE'
+    const path = '/cancel-all'
+    const { clobUrl } = resolvePublicRuntimeEnv(process.env)
+    const timestamp = Math.floor(Date.now() / 1000)
+    const signature = buildClobHmacSignature(auth.clob.secret, timestamp, method, path)
+
     const response = await fetch(`${clobUrl}${path}`, {
       method,
       headers: {
@@ -81,7 +86,10 @@ export async function cancelAllOrdersAction(): Promise<CancelAllOrdersResult> {
       error: null,
     }
   } catch (error) {
-    console.error('Failed to cancel all orders.', error)
+    unstable_rethrow(error)
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      logDatabaseQueryError(error, 'cancelAllOrdersAction', performance.now() - startedAt)
+    }
     return { cancelled: [], notCanceled: {}, error: DEFAULT_CANCEL_OPEN_ORDERS_ERROR_MESSAGE }
   }
 }

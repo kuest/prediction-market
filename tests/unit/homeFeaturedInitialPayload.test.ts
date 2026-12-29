@@ -125,6 +125,28 @@ describe('home featured initial payload', () => {
     })
   })
 
+  it('stops featured fallback when the first group is unavailable', async () => {
+    mocks.targets.mockResolvedValueOnce({
+      data: [featuredTarget, { ...featuredTarget, eventSlug: 'second' }, { ...featuredTarget, eventSlug: 'third' }],
+      error: null,
+    })
+    mocks.events.mockResolvedValueOnce({ data: null, error: 'database failed' })
+    mocks.event.mockResolvedValue({ data: null, error: 'database failed' })
+    await expect(listHomeFeaturedEvents('en')).rejects.toThrow('Failed to load featured event batch')
+    expect(mocks.event).toHaveBeenCalledTimes(2)
+  })
+
+  it('recovers available featured cards when a batch fails', async () => {
+    mocks.events.mockResolvedValueOnce({ data: null, error: 'database failed' })
+    mocks.event.mockImplementation(async (slug: string) => ({
+      data: slug === current.slug ? current : slug === next.slug ? next : null,
+      error: null,
+    }))
+    const [card] = await listHomeFeaturedEvents('en')
+    expect(card?.event).toBe(current)
+    expect(mocks.event).toHaveBeenCalledWith(current.slug, '', 'en')
+  })
+
   afterEach(() => {
     unstubAllGlobals()
     unstubAllEnvs()

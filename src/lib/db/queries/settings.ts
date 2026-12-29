@@ -17,39 +17,26 @@ async function getCachedSettings(): Promise<QueryResult<SettingsMap>> {
   'use cache'
   cacheTag(cacheTags.settings)
 
-  const result = await runQuery(async () => {
-    try {
-      const data = await db
-        .select({
-          group: settings.group,
-          key: settings.key,
-          value: settings.value,
-          updated_at: settings.updated_at,
-        })
-        .from(settings)
+  const data = await db
+    .select({
+      group: settings.group,
+      key: settings.key,
+      value: settings.value,
+      updated_at: settings.updated_at,
+    })
+    .from(settings)
 
-      const settingsByGroup: SettingsMap = {}
-
-      for (const setting of data) {
-        settingsByGroup[setting.group] ??= {}
-        settingsByGroup[setting.group][setting.key] = {
-          value: setting.value,
-          updated_at: setting.updated_at.toISOString(),
-        }
-      }
-
-      return { data: settingsByGroup, error: null }
-    } catch {
-      return { data: null, error: 'Failed to fetch settings.' }
+  const settingsByGroup: SettingsMap = {}
+  for (const setting of data) {
+    settingsByGroup[setting.group] ??= {}
+    settingsByGroup[setting.group][setting.key] = {
+      value: setting.value,
+      updated_at: setting.updated_at.toISOString(),
     }
-  })
-
-  if (result.error) {
-    cacheLife('default')
-  } else {
-    cacheLife('max')
   }
-  return result
+
+  cacheLife('max')
+  return { data: settingsByGroup, error: null }
 }
 
 export const SettingsRepository = {
@@ -58,7 +45,8 @@ export const SettingsRepository = {
       return { data: null, error: 'Database env vars are not configured.' }
     }
 
-    return getCachedSettings()
+    const result = await runQuery(getCachedSettings, 'getSettings')
+    return result.error ? { data: null, error: 'Failed to fetch settings.' } : result
   },
 
   async updateSettings(

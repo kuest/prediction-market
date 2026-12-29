@@ -115,29 +115,24 @@ describe('event repository first-load queries', () => {
     expect(mocks.cacheTag.mock.calls.flat()).not.toContain('events:list')
   })
 
-  it('loads route tags before the event row completes and exposes the series for early loading', async () => {
-    const pendingRoute = Promise.withResolvers<Array<Record<string, unknown>>>()
-    let tagsStarted = false
-    mocks.select.mockReturnValueOnce(queryResult(pendingRoute.promise)).mockReturnValueOnce(
-      queryResult(Promise.resolve([{ slug: 'crypto' }]), () => {
-        tagsStarted = true
-      }),
+  it('loads route, original title and tag slugs in one query', async () => {
+    mocks.select.mockReturnValueOnce(
+      queryResult(
+        Promise.resolve([
+          { id: 'btc', slug: 'bitcoin-round', title: 'Bitcoin', series_slug: 'btc-5m', tag_slugs: ['crypto'] },
+        ]),
+      ),
     )
-
-    const pending = EventRepository.getEventRouteBySlug('bitcoin-round')
-    try {
-      await nextTask()
-      expect(tagsStarted).toBe(true)
-    } finally {
-      pendingRoute.resolve([{ id: 'btc', slug: 'bitcoin-round', series_slug: 'btc-5m' }])
-    }
-
-    expect((await pending).data).toMatchObject({
+    expect((await EventRepository.getEventRouteBySlug('bitcoin-round')).data).toMatchObject({
+      id: 'btc',
       slug: 'bitcoin-round',
+      title: 'Bitcoin',
       series_slug: 'btc-5m',
       sports_sport_slug: null,
       tags: [{ slug: 'crypto' }],
     })
+    expect(mocks.select).toHaveBeenCalledTimes(1)
+    expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('tag_slugs')
   })
 
   it('tags matching grouped sports market owners and retries absent market validation', async () => {
@@ -161,11 +156,6 @@ describe('event repository first-load queries', () => {
             roundTrips++
           }),
         )
-        .mockReturnValueOnce(
-          queryResult(Promise.resolve([]), () => {
-            roundTrips++
-          }),
-        )
     }
     routeQuery(event)
     expect((await EventRepository.getEventRouteBySlug(slug, undefined, 'aux-market')).data?.market_exists).toBe(true)
@@ -176,7 +166,7 @@ describe('event repository first-load queries', () => {
       false,
     )
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    expect(roundTrips).toBe(4)
+    expect(roundTrips).toBe(2)
   })
 
   it('uses a short alias cache lifetime on transient errors, then a long lifetime on recovery', async () => {
@@ -192,7 +182,6 @@ describe('event repository first-load queries', () => {
           ]),
         ),
       )
-      .mockReturnValueOnce(queryResult(Promise.resolve([{ slug: 'crypto' }])))
 
     expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).data).toBeNull()
     expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 15, expire: 30 })
@@ -205,9 +194,7 @@ describe('event repository first-load queries', () => {
     const event = { id: 'btc', slug, series_slug: 'btc-up-or-down-15m', status: 'active', total_markets_count: 1 }
     mocks.select
       .mockReturnValueOnce(queryResult(Promise.resolve([event])))
-      .mockReturnValueOnce(queryResult(Promise.resolve([])))
       .mockReturnValueOnce(queryResult(Promise.resolve([event])))
-      .mockReturnValueOnce(queryResult(Promise.resolve([])))
     await EventRepository.getEventRouteBySlug(slug, 'alias')
     expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 15, expire: 30 })
     mocks.cacheLife.mockClear()
@@ -299,6 +286,7 @@ describe('event repository first-load queries', () => {
         queryResult(
           Promise.resolve([
             {
+              event_id: source.id,
               title: 'Bitcoin hoch oder runter',
               additional_context: ' Übersetzter Kontext ',
               additional_context_source_hash: hash(source.additional_context),
@@ -402,7 +390,7 @@ describe('event repository first-load queries', () => {
     expect(mocks.findFirst.mock.calls[4]?.[0].with.markets).not.toHaveProperty('extras')
   })
 
-  it('preserves event data when both chart queries fail, logs only one sanitized error and recovers', async () => {
+  it('preserves event data when the targeted chart query fails, logs only one sanitized error and recovers', async () => {
     const source = {
       id: 'btc',
       slug: 'bitcoin-round',
@@ -432,6 +420,7 @@ describe('event repository first-load queries', () => {
       expect(degraded.error).toBeNull()
       expect(degraded.data).toMatchObject({ slug: source.slug, has_live_chart: false })
       expect(onError).toHaveBeenCalledTimes(1)
+      expect(mocks.select).toHaveBeenCalledTimes(2)
       expect(warn.mock.calls).toEqual([
         ['Event live chart query failed:', { seriesSlug: 'btc-15m', code: undefined, sqlState: '57014' }],
       ])
@@ -440,6 +429,41 @@ describe('event repository first-load queries', () => {
         true,
       )
       expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('recovers a transient cached chart lookup through the targeted fallback without degrading the event', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-15m',
+      eventTags: [],
+      markets: [
+        { condition_id: 'condition-1', title: 'Up or down', slug: 'bitcoin-round', condition: { outcomes: [] } },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    mocks.select
+      .mockImplementationOnce(() => {
+        throw new Error('Chart query temporarily unavailable')
+      })
+      .mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m' }])))
+    const onError = mock()
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const recovered = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
+      expect(recovered.error).toBeNull()
+      expect(recovered.data?.has_live_chart).toBe(true)
+      expect(mocks.select).toHaveBeenCalledTimes(2)
+      expect(mocks.select.mock.calls[1]?.[0]).toEqual({ series_slug: event_live_chart_configs.series_slug })
+      expect(onError).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }
@@ -481,6 +505,35 @@ describe('event repository first-load queries', () => {
     const failed = await EventRepository.getEventBySlug('missing')
     expect(failed.data).toBeNull()
     expect(failed.error).not.toBe('Event not found')
+  })
+
+  it('filters event market metadata at the relation and distinguishes missing event from DB failure', async () => {
+    mocks.findFirst.mockResolvedValueOnce({
+      enable_neg_risk: true,
+      markets: [
+        { condition_id: '0xabc', title: 'Winner', slug: 'winner', neg_risk: true, condition: { outcomes: [] } },
+      ],
+    })
+    expect((await EventRepository.getEventMarketMetadata('event', ' 0xABC ')).data).toMatchObject([
+      { condition_id: '0xabc', event_enable_neg_risk: true, neg_risk: true },
+    ])
+    const where = mocks.findFirst.mock.calls[0]?.[0].with.markets.where.RAW(markets)
+    const conditionQuery = new PgDialect().sqlToQuery(where)
+    expect(conditionQuery.params).toEqual(['0xABC', '0xabc'])
+    expect(conditionQuery.sql).toContain('LOWER("markets"."condition_id")')
+    mocks.findFirst.mockResolvedValueOnce({ enable_neg_risk: false, markets: [] })
+    expect(await EventRepository.getEventMarketMetadata('event', [])).toEqual({ data: [], error: null })
+    expect(
+      new PgDialect().sqlToQuery(mocks.findFirst.mock.calls[1]?.[0].with.markets.where.RAW(markets)).sql,
+    ).toContain('1 = 0')
+    mocks.findFirst.mockResolvedValueOnce(undefined)
+    expect(await EventRepository.getEventMarketMetadata('missing', '0xabc')).toEqual({
+      data: null,
+      error: 'Event not found',
+    })
+    mocks.findFirst.mockRejectedValueOnce(new Error('Database unavailable'))
+    expect((await EventRepository.getEventMarketMetadata('event', '0xabc')).error).not.toBe('Event not found')
+    expect(mocks.cacheLife).not.toHaveBeenCalled()
   })
 
   it('does not read global chart configuration for events without a single configured series', async () => {

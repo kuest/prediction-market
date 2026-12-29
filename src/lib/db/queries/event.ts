@@ -494,20 +494,38 @@ interface RelatedEvent {
   end_date: string | null
 }
 
-async function getLocalizedTagNamesById(tagIds: number[], locale: SupportedLocale): Promise<Map<number, string>> {
-  if (!tagIds.length || locale === DEFAULT_LOCALE) {
-    return new Map()
+function getLocalizedTagRelation(locale: SupportedLocale) {
+  return locale === DEFAULT_LOCALE
+    ? (true as const)
+    : {
+        with: {
+          translations: {
+            columns: { name: true as const },
+            where: { locale },
+          },
+        },
+      }
+}
+
+function getLocalizedTagNames(eventsData: Pick<DrizzleEventResult, 'eventTags'>[], locale: SupportedLocale) {
+  const names = new Map<number, string>()
+  if (locale !== DEFAULT_LOCALE) {
+    for (const event of eventsData) {
+      for (const { tag } of event.eventTags ?? []) {
+        const name = tag?.translations?.[0]?.name
+        if (
+          typeof tag?.id === 'number' &&
+          Number.isInteger(tag.id) &&
+          tag.id >= -32768 &&
+          tag.id <= 32767 &&
+          typeof name === 'string'
+        ) {
+          names.set(tag.id, name)
+        }
+      }
+    }
   }
-
-  const rows = await db
-    .select({
-      tag_id: tag_translations.tag_id,
-      name: tag_translations.name,
-    })
-    .from(tag_translations)
-    .where(and(inArray(tag_translations.tag_id, tagIds), eq(tag_translations.locale, locale)))
-
-  return new Map(rows.map((row) => [row.tag_id, row.name]))
+  return names
 }
 
 async function getLocalizedEventTitlesById(eventIds: string[], locale: SupportedLocale): Promise<Map<string, string>> {
@@ -524,7 +542,9 @@ async function getLocalizedEventTitlesById(eventIds: string[], locale: Supported
     .from(event_translations)
     .where(
       and(
-        inArray(event_translations.event_id, eventIds),
+        eventIds.length === 1
+          ? eq(event_translations.event_id, eventIds[0]!)
+          : inArray(event_translations.event_id, eventIds),
         eq(event_translations.locale, locale),
         sql`NULLIF(TRIM(COALESCE(${event_translations.source_hash}, '')), '') IS NOT NULL`,
       ),
@@ -537,88 +557,17 @@ async function getLocalizedEventTitlesById(eventIds: string[], locale: Supported
   )
 }
 
-async function getLocalizedEventAdditionalContextsById(
-  eventIds: string[],
-  locale: SupportedLocale,
-): Promise<Map<string, { value: string; sourceHash: string | null }>> {
-  if (!eventIds.length || locale === DEFAULT_LOCALE) {
-    return new Map()
-  }
-
-  const rows = await db
-    .select({
-      event_id: event_translations.event_id,
-      additional_context: event_translations.additional_context,
-      source_hash: event_translations.additional_context_source_hash,
-    })
-    .from(event_translations)
-    .where(
-      and(
-        inArray(event_translations.event_id, eventIds),
-        eq(event_translations.locale, locale),
-        sql`NULLIF(TRIM(COALESCE(${event_translations.additional_context}, '')), '') IS NOT NULL`,
-      ),
-    )
-
-  return new Map(
-    rows
-      .filter((row): row is typeof row & { additional_context: string } => typeof row.additional_context === 'string')
-      .map((row) => [
-        row.event_id,
-        {
-          value: row.additional_context.trim(),
-          sourceHash: typeof row.source_hash === 'string' ? row.source_hash : null,
-        },
-      ]),
-  )
-}
-
-async function getLocalizedEventRulesById(
-  eventIds: string[],
-  locale: SupportedLocale,
-): Promise<Map<string, { value: string; sourceHash: string | null }>> {
-  if (!eventIds.length || locale === DEFAULT_LOCALE) {
-    return new Map()
-  }
-
-  const rows = await db
-    .select({
-      event_id: event_translations.event_id,
-      rules: event_translations.rules,
-      source_hash: event_translations.rules_source_hash,
-    })
-    .from(event_translations)
-    .where(
-      and(
-        inArray(event_translations.event_id, eventIds),
-        eq(event_translations.locale, locale),
-        sql`NULLIF(TRIM(COALESCE(${event_translations.rules}, '')), '') IS NOT NULL`,
-      ),
-    )
-
-  return new Map(
-    rows
-      .filter((row): row is typeof row & { rules: string } => typeof row.rules === 'string')
-      .map((row) => [
-        row.event_id,
-        {
-          value: row.rules.trim(),
-          sourceHash: typeof row.source_hash === 'string' ? row.source_hash : null,
-        },
-      ]),
-  )
-}
-
-async function getLocalizedSingleEventFields(eventId: string, locale: SupportedLocale) {
+async function getLocalizedEventFields(eventIds: string[], locale: SupportedLocale) {
   const titles = new Map<string, string>()
   const contexts = new Map<string, { value: string; sourceHash: string | null }>()
   const rules = new Map<string, { value: string; sourceHash: string | null }>()
-  if (locale === DEFAULT_LOCALE) {
+  if (!eventIds.length || locale === DEFAULT_LOCALE) {
     return { titles, contexts, rules }
   }
 
-  const [row] = await db
+  const rows = await db
     .select({
+      event_id: event_translations.event_id,
       title: sql<
         string | null
       >`CASE WHEN NULLIF(TRIM(COALESCE(${event_translations.source_hash}, '')), '') IS NOT NULL THEN ${event_translations.title} END`,
@@ -632,17 +581,28 @@ async function getLocalizedSingleEventFields(eventId: string, locale: SupportedL
       rules_source_hash: event_translations.rules_source_hash,
     })
     .from(event_translations)
-    .where(and(eq(event_translations.event_id, eventId), eq(event_translations.locale, locale)))
-    .limit(1)
+    .where(
+      and(
+        eventIds.length === 1
+          ? eq(event_translations.event_id, eventIds[0]!)
+          : inArray(event_translations.event_id, eventIds),
+        eq(event_translations.locale, locale),
+      ),
+    )
 
-  if (typeof row?.title === 'string') {
-    titles.set(eventId, row.title)
-  }
-  if (typeof row?.additional_context === 'string') {
-    contexts.set(eventId, { value: row.additional_context.trim(), sourceHash: row.additional_context_source_hash })
-  }
-  if (typeof row?.rules === 'string') {
-    rules.set(eventId, { value: row.rules.trim(), sourceHash: row.rules_source_hash })
+  for (const row of rows) {
+    if (typeof row.title === 'string') {
+      titles.set(row.event_id, row.title)
+    }
+    if (typeof row.additional_context === 'string') {
+      contexts.set(row.event_id, {
+        value: row.additional_context.trim(),
+        sourceHash: row.additional_context_source_hash,
+      })
+    }
+    if (typeof row.rules === 'string') {
+      rules.set(row.event_id, { value: row.rules.trim(), sourceHash: row.rules_source_hash })
+    }
   }
   return { titles, contexts, rules }
 }
@@ -1004,13 +964,25 @@ function toOptionalIsoString(value: unknown): string | null {
   return null
 }
 
-async function getEnabledLiveChartSeriesSlugs() {
+async function getEnabledLiveChartSeriesSlugs(seriesSlugs?: string[]) {
+  const normalizedSlugs =
+    seriesSlugs && Array.from(new Set(seriesSlugs.map((slug) => slug.trim().toLowerCase()).filter(Boolean)))
+  if (normalizedSlugs?.length === 0) {
+    return new Set<string>()
+  }
   const liveChartRows = await db
     .select({
       series_slug: event_live_chart_configs.series_slug,
     })
     .from(event_live_chart_configs)
-    .where(eq(event_live_chart_configs.enabled, true))
+    .where(
+      and(
+        eq(event_live_chart_configs.enabled, true),
+        normalizedSlugs
+          ? inArray(sql<string>`LOWER(TRIM(${event_live_chart_configs.series_slug}))`, normalizedSlugs)
+          : undefined,
+      ),
+    )
 
   return new Set(
     liveChartRows.map((row) => row.series_slug?.trim().toLowerCase()).filter((slug): slug is string => Boolean(slug)),
@@ -1034,14 +1006,16 @@ async function getSingleEventLiveChartSeriesSlugs(
   if (!seriesSlug || event.markets.length !== 1) {
     return new Set<string>()
   }
-  if (scope === 'page' && event.status === 'resolved' && !event.sports && seriesSlug === seriesSlug.toLowerCase()) {
-    const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, true).catch(() => null)
-    if (config) {
-      return config.enabled ? new Set([seriesSlug]) : new Set<string>()
-    }
-  }
   try {
-    return await getEnabledLiveChartSeriesSlugs()
+    if (scope === 'page' && seriesSlug === seriesSlug.toLowerCase()) {
+      const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, isFinalEventPageStatus(event.status)).catch(
+        () => null,
+      )
+      if (config) {
+        return config.enabled ? new Set([seriesSlug]) : new Set<string>()
+      }
+    }
+    return await getEnabledLiveChartSeriesSlugs([seriesSlug])
   } catch (error) {
     logLiveChartQueryFailure(seriesSlug, error)
     onLiveChartError?.()
@@ -1276,20 +1250,12 @@ async function buildEventResource(
       (market.condition?.outcomes ?? []).map((outcome: any) => outcome.token_id).filter(Boolean),
     )
 
-  const localizedTagNamesById = new Map<number, string>()
-  if (locale !== DEFAULT_LOCALE) {
-    for (const { tag } of eventResult.eventTags ?? []) {
-      const name = tag?.translations?.[0]?.name
-      if (typeof tag?.id === 'number' && typeof name === 'string') {
-        localizedTagNamesById.set(tag.id, name)
-      }
-    }
-  }
+  const localizedTagNamesById = getLocalizedTagNames([eventResult], locale)
   const [priceMap, lastTradeMap, localizedFields, liveChartSeriesSlugs, resolvedSportsSlugResolver] = await Promise.all(
     [
       fetchOutcomePrices(outcomeTokenIds),
       fetchLastTradePrices(outcomeTokenIds),
-      getLocalizedSingleEventFields(eventResult.id, locale),
+      getLocalizedEventFields([eventResult.id], locale),
       getSingleEventLiveChartSeriesSlugs(eventResult, scope, onLiveChartError),
       sportsSlugResolver,
     ],
@@ -1876,15 +1842,7 @@ async function hydrateEventListResults({
           .filter(needsLiveMarketPrices)
           .flatMap((market) => (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean)),
       )
-  const tagIds = Array.from(
-    new Set(
-      eventsData.flatMap((event) =>
-        (event.eventTags ?? [])
-          .map((eventTag) => eventTag.tag?.id)
-          .filter((tagId): tagId is number => typeof tagId === 'number'),
-      ),
-    ),
-  )
+  const localizedTagNamesById = getLocalizedTagNames(eventsData, locale)
   const eventIds = eventsData.map((event) => event.id)
   const sportsVolumeGroupKeysPromise = getSportsVolumeGroupKeysByEventId(eventIds)
   const groupedSportsVolumesPromise = sportsVolumeGroupKeysPromise.then((groupKeysByEventId) =>
@@ -1893,20 +1851,14 @@ async function hydrateEventListResults({
   const [
     priceMap,
     lastTradeMap,
-    localizedTagNamesById,
-    localizedEventTitlesById,
-    localizedEventAdditionalContextsById,
-    localizedEventRulesById,
+    localizedFields,
     sportsVolumeGroupKeyByEventId,
     groupedSportsVolumesByGroupKey,
     liveChartSeriesSlugs,
   ] = await Promise.all([
     skipLivePricing ? Promise.resolve(new Map<string, OutcomePrices>()) : fetchOutcomePrices(tokensForPricing),
     skipLivePricing ? Promise.resolve(new Map<string, number>()) : fetchLastTradePrices(tokensForPricing),
-    getLocalizedTagNamesById(tagIds, locale),
-    getLocalizedEventTitlesById(eventIds, locale),
-    getLocalizedEventAdditionalContextsById(eventIds, locale),
-    getLocalizedEventRulesById(eventIds, locale),
+    getLocalizedEventFields(eventIds, locale),
     sportsVolumeGroupKeysPromise,
     groupedSportsVolumesPromise,
     getEnabledLiveChartSeriesSlugs(),
@@ -1922,9 +1874,9 @@ async function hydrateEventListResults({
         priceMap,
         lastTradeMap,
         localizedTagNamesById,
-        localizedEventTitlesById,
-        localizedEventAdditionalContextsById,
-        localizedEventRulesById,
+        localizedFields.titles,
+        localizedFields.contexts,
+        localizedFields.rules,
         liveChartSeriesSlugs,
       ),
     )
@@ -2318,7 +2270,15 @@ export const EventRepository = {
           },
           eventTags: {
             columns: {},
-            with: { tag: { columns: { id: true, name: true, slug: true, is_main_category: true } } },
+            with: {
+              tag: {
+                columns: { id: true, name: true, slug: true, is_main_category: true },
+                ...(props.locale &&
+                  props.locale !== DEFAULT_LOCALE && {
+                    with: { translations: { columns: { name: true }, where: { locale: props.locale } } },
+                  }),
+              },
+            },
           },
           markets: {
             columns: { is_resolved: true, end_time: true },
@@ -2326,20 +2286,10 @@ export const EventRepository = {
           },
         },
       })
-      const tagIds = Array.from(
-        new Set(
-          rows.flatMap((row) =>
-            row.eventTags.map((et) => et.tag?.id).filter((id): id is number => typeof id === 'number'),
-          ),
-        ),
-      )
-      const [tagNames, chartSeries] = await Promise.all([
-        getLocalizedTagNamesById(tagIds, props.locale ?? DEFAULT_LOCALE),
-        getEnabledLiveChartSeriesSlugs().catch((error) => {
-          logLiveChartQueryFailure('home-candidates', error)
-          return new Set<string>()
-        }),
-      ])
+      const chartSeries = await getEnabledLiveChartSeriesSlugs().catch((error) => {
+        logLiveChartQueryFailure('home-candidates', error)
+        return new Set<string>()
+      })
       const byId = new Map(
         rows
           .filter((row) => row.markets.length)
@@ -2347,7 +2297,12 @@ export const EventRepository = {
             const tagRecords = row.eventTags
               .map((et) => et.tag)
               .filter((t): t is NonNullable<typeof t> => t !== null && Boolean(t.slug))
-              .map((t) => ({ ...t, name: tagNames.get(t.id) ?? t.name }))
+              .map((t) => ({
+                ...t,
+                name:
+                  ('translations' in t && Array.isArray(t.translations) ? t.translations[0]?.name : undefined) ??
+                  t.name,
+              }))
             const series = row.series_slug?.trim().toLowerCase()
             const candidate: HomeVisibleEventCandidate = {
               id: row.id,
@@ -2385,7 +2340,7 @@ export const EventRepository = {
           .filter((candidate): candidate is HomeVisibleEventCandidate => Boolean(candidate)),
         error: null,
       }
-    })
+    }, 'listEventCandidates')
     return { ...result, updatedAt: result.error ? 0 : Date.now() }
   },
 
@@ -2588,7 +2543,7 @@ export const EventRepository = {
             },
 
             eventTags: {
-              with: { tag: true },
+              with: { tag: getLocalizedTagRelation(locale) },
             },
             sports: true,
 
@@ -2645,7 +2600,7 @@ export const EventRepository = {
             },
 
             eventTags: {
-              with: { tag: true },
+              with: { tag: getLocalizedTagRelation(locale) },
             },
             sports: true,
 
@@ -2696,7 +2651,7 @@ export const EventRepository = {
             },
 
             eventTags: {
-              with: { tag: true },
+              with: { tag: getLocalizedTagRelation(locale) },
             },
             sports: true,
 
@@ -2762,7 +2717,7 @@ export const EventRepository = {
             },
 
             eventTags: {
-              with: { tag: true },
+              with: { tag: getLocalizedTagRelation(locale) },
             },
             sports: true,
 
@@ -2790,7 +2745,7 @@ export const EventRepository = {
       })
 
       return { data: eventsWithMarkets, error: null }
-    })
+    }, 'listEvents')
     return { ...result, updatedAt: result.error ? 0 : Date.now() }
   },
 
@@ -2850,7 +2805,7 @@ export const EventRepository = {
           },
 
           eventTags: {
-            with: { tag: true },
+            with: { tag: getLocalizedTagRelation(locale) },
           },
           sports: true,
         },
@@ -4177,7 +4132,7 @@ export const EventRepository = {
       }
 
       return { data: null, error: EVENT_NOT_FOUND }
-    })
+    }, 'getCanonicalEventSlugBySportsPath')
   },
 
   async existsBySlug(slug: string): Promise<QueryResult<boolean>> {
@@ -4191,44 +4146,22 @@ export const EventRepository = {
     })
   },
 
-  async getEventTitleBySlug(
-    slug: string,
-    locale: SupportedLocale = DEFAULT_LOCALE,
-  ): Promise<QueryResult<{ title: string }>> {
+  async getLocalizedEventTitleById(
+    eventId: string,
+    eventSlug: string,
+    locale: SupportedLocale,
+    isFinalEvent: boolean,
+  ): Promise<QueryResult<string | null>> {
     'use cache'
-    cacheTag(cacheTags.event(slug))
-
+    cacheTag(cacheTags.event(eventSlug), cacheTags.eventTranslation(eventId, locale))
     const result = await runQuery(async () => {
-      const result = await db
-        .select({ id: events.id, title: events.title, status: events.status })
-        .from(events)
-        .where(and(eq(events.slug, slug), eq(events.is_hidden, false)))
-        .limit(1)
-
-      if (result.length === 0) {
-        return { data: null, error: EVENT_NOT_FOUND }
-      }
-
-      const eventRow = result[0]
-      if (!eventRow) {
-        return { data: null, error: EVENT_NOT_FOUND }
-      }
-
-      let title = eventRow.title
-      if (locale !== DEFAULT_LOCALE) {
-        cacheTag(cacheTags.eventTranslation(eventRow.id, locale))
-        const localizedTitles = await getLocalizedEventTitlesById([eventRow.id], locale)
-        title = localizedTitles.get(eventRow.id) ?? title
-      }
-
-      if (isFinalEventPageStatus(eventRow.status)) {
-        cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
-      }
-      return { data: { title }, error: null }
-    })
-
+      const titles = await getLocalizedEventTitlesById([eventId], locale)
+      return { data: titles.get(eventId) ?? null, error: null }
+    }, 'getLocalizedEventTitleById')
     if (result.error) {
       cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    } else if (isFinalEvent) {
+      cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
     }
     return result
   },
@@ -4239,6 +4172,8 @@ export const EventRepository = {
     marketSlug?: string,
   ): Promise<
     QueryResult<{
+      id: string
+      title: string
       slug: string
       series_slug: string | null
       status: string
@@ -4257,6 +4192,8 @@ export const EventRepository = {
     const result = await runQuery(async () => {
       interface EventRouteRow {
         id: string
+        title: string
+        tag_slugs: string[]
         slug: string
         series_slug: string | null
         status: string
@@ -4271,21 +4208,26 @@ export const EventRepository = {
 
       const groupedSports = alias(event_sports, 'grouped_sports')
       const groupedEvents = alias(events, 'grouped_events')
-      const [result, tagRows] = await Promise.all([
-        db
-          .select({
-            id: events.id,
-            slug: events.slug,
-            series_slug: events.series_slug,
-            status: events.status,
-            total_markets_count: events.total_markets_count,
-            ...(marketSlug && {
-              market_event_slug: sql<string | null>`CASE WHEN ${exists(
-                db
-                  .select({ id: markets.condition_id })
-                  .from(markets)
-                  .where(and(eq(markets.event_id, events.id), eq(markets.slug, marketSlug))),
-              )} THEN ${events.slug} WHEN ${event_sports.event_id} IS NULL THEN NULL ELSE (
+      const result = (await db
+        .select({
+          id: events.id,
+          title: events.title,
+          tag_slugs: sql<string[]>`COALESCE((
+              SELECT json_agg(${tags.slug}) FROM ${event_tags}
+              INNER JOIN ${tags} ON ${event_tags.tag_id} = ${tags.id}
+              WHERE ${event_tags.event_id} = ${events.id}
+            ), '[]'::json)`,
+          slug: events.slug,
+          series_slug: events.series_slug,
+          status: events.status,
+          total_markets_count: events.total_markets_count,
+          ...(marketSlug && {
+            market_event_slug: sql<string | null>`CASE WHEN ${exists(
+              db
+                .select({ id: markets.condition_id })
+                .from(markets)
+                .where(and(eq(markets.event_id, events.id), eq(markets.slug, marketSlug))),
+            )} THEN ${events.slug} WHEN ${event_sports.event_id} IS NULL THEN NULL ELSE (
                 ${db
                   .select({ slug: groupedEvents.slug })
                   .from(markets)
@@ -4300,24 +4242,17 @@ export const EventRepository = {
                   )
                   .limit(1)}
               ) END`,
-            }),
-            sports_sport_slug: event_sports.sports_sport_slug,
-            sports_league_slug: event_sports.sports_league_slug,
-            sports_series_slug: event_sports.sports_series_slug,
-            sports_event_slug: event_sports.sports_event_slug,
-            sports_tags: event_sports.sports_tags,
-          })
-          .from(events)
-          .leftJoin(event_sports, eq(event_sports.event_id, events.id))
-          .where(and(eq(events.slug, slug), eq(events.is_hidden, false)))
-          .limit(1) as PromiseLike<EventRouteRow[]>,
-        db
-          .select({ slug: tags.slug })
-          .from(event_tags)
-          .innerJoin(tags, eq(event_tags.tag_id, tags.id))
-          .innerJoin(events, eq(event_tags.event_id, events.id))
-          .where(and(eq(events.slug, slug), eq(events.is_hidden, false))),
-      ])
+          }),
+          sports_sport_slug: event_sports.sports_sport_slug,
+          sports_league_slug: event_sports.sports_league_slug,
+          sports_series_slug: event_sports.sports_series_slug,
+          sports_event_slug: event_sports.sports_event_slug,
+          sports_tags: event_sports.sports_tags,
+        })
+        .from(events)
+        .leftJoin(event_sports, eq(event_sports.event_id, events.id))
+        .where(and(eq(events.slug, slug), eq(events.is_hidden, false)))
+        .limit(1)) as EventRouteRow[]
 
       const eventRow = result[0]
       if (!eventRow) {
@@ -4327,6 +4262,7 @@ export const EventRepository = {
       if (eventRow.market_event_slug && eventRow.market_event_slug !== eventRow.slug) {
         cacheTag(cacheTags.event(eventRow.market_event_slug))
       }
+      const tagRows = (eventRow.tag_slugs ?? []).map((slug) => ({ slug }))
       const normalizedSportsTags = toOptionalStringArray(eventRow.sports_tags)
       const hasSportsSlugInputs =
         Boolean(eventRow.sports_sport_slug?.trim()) ||
@@ -4336,6 +4272,8 @@ export const EventRepository = {
 
       return {
         data: {
+          id: eventRow.id,
+          title: eventRow.title,
           slug: eventRow.slug,
           series_slug: eventRow.series_slug,
           status: eventRow.status,
@@ -4357,7 +4295,7 @@ export const EventRepository = {
         },
         error: null,
       }
-    })
+    }, 'getEventRouteBySlug')
 
     if (cachePolicy === 'alias') {
       if (result.data && isRedundantSettledUpDownMarket(result.data, slug)) {
@@ -4414,7 +4352,10 @@ export const EventRepository = {
     })
   },
 
-  async getEventMarketMetadata(slug: string): Promise<
+  async getEventMarketMetadata(
+    slug: string,
+    conditionId?: string | string[],
+  ): Promise<
     QueryResult<
       {
         condition_id: string
@@ -4453,6 +4394,14 @@ export const EventRepository = {
         markets?: MarketMetadataRow[]
       }
 
+      const conditionIds =
+        conditionId === undefined
+          ? undefined
+          : Array.from(
+              new Set(
+                (Array.isArray(conditionId) ? conditionId : [conditionId]).map((id) => id.trim()).filter(Boolean),
+              ),
+            )
       const eventResult = (await db.query.events.findFirst({
         where: { RAW: (table) => and(eq(table.slug, slug), eq(table.is_hidden, false))! },
         columns: {
@@ -4461,6 +4410,18 @@ export const EventRepository = {
         },
         with: {
           markets: {
+            ...(conditionIds !== undefined && {
+              where: {
+                RAW: (table) =>
+                  or(
+                    inArray(table.condition_id, conditionIds),
+                    inArray(
+                      sql<string>`LOWER(${table.condition_id})`,
+                      Array.from(new Set(conditionIds.map((id) => id.toLowerCase()))),
+                    ),
+                  )!,
+              },
+            }),
             columns: {
               condition_id: true,
               title: true,
@@ -4488,7 +4449,7 @@ export const EventRepository = {
       })) as EventMarketMetadataRow | undefined
 
       if (!eventResult) {
-        throw new Error('Event not found')
+        return { data: null, error: EVENT_NOT_FOUND }
       }
 
       const markets = (eventResult.markets ?? []).map((market) => ({
@@ -4508,7 +4469,7 @@ export const EventRepository = {
       }))
 
       return { data: markets, error: null }
-    })
+    }, 'getEventMarketMetadata')
   },
 
   async getEventBySlug(
@@ -4567,19 +4528,7 @@ export const EventRepository = {
               },
             },
             eventTags: {
-              with: {
-                tag:
-                  locale === DEFAULT_LOCALE
-                    ? true
-                    : {
-                        with: {
-                          translations: {
-                            columns: { name: true },
-                            where: { RAW: (table) => eq(table.locale, locale) },
-                          },
-                        },
-                      },
-              },
+              with: { tag: getLocalizedTagRelation(locale) },
             },
             sports: true,
             ...(userId && {
@@ -4627,7 +4576,7 @@ export const EventRepository = {
       )
 
       return { data: transformedEvent, error: null }
-    })
+    }, 'getEventBySlug')
   },
 
   async getEventsBySlugs(
@@ -4667,7 +4616,7 @@ export const EventRepository = {
             },
           },
           eventTags: {
-            with: { tag: true },
+            with: { tag: getLocalizedTagRelation(locale) },
           },
           sports: true,
           ...(userId && {
@@ -4696,7 +4645,7 @@ export const EventRepository = {
         data: normalizedSlugs.map((slug) => eventsBySlug.get(slug)).filter((event): event is Event => Boolean(event)),
         error: null,
       }
-    })
+    }, 'getEventsBySlugs')
   },
 
   async getSportsEventGroupBySlug(
@@ -4750,7 +4699,7 @@ export const EventRepository = {
             },
           },
           eventTags: {
-            with: { tag: true },
+            with: { tag: getLocalizedTagRelation(locale) },
           },
           sports: true,
           ...(userId && {
@@ -4773,31 +4722,12 @@ export const EventRepository = {
           .filter(needsLiveMarketPrices)
           .flatMap((market) => (market.condition?.outcomes ?? []).map((outcome) => outcome.token_id).filter(Boolean)),
       )
-      const tagIds = Array.from(
-        new Set(
-          hydratedGroupedEventsData.flatMap((event) =>
-            (event.eventTags ?? [])
-              .map((eventTag) => eventTag.tag?.id)
-              .filter((tagId): tagId is number => typeof tagId === 'number'),
-          ),
-        ),
-      )
+      const localizedTagNamesById = getLocalizedTagNames(hydratedGroupedEventsData, locale)
       const eventIds = hydratedGroupedEventsData.map((event) => event.id)
-      const [
-        priceMap,
-        lastTradeMap,
-        localizedTagNamesById,
-        localizedEventTitlesById,
-        localizedEventAdditionalContextsById,
-        localizedEventRulesById,
-        groupedVolumesByGroupKey,
-      ] = await Promise.all([
+      const [priceMap, lastTradeMap, localizedFields, groupedVolumesByGroupKey] = await Promise.all([
         fetchOutcomePrices(tokensForPricing),
         fetchLastTradePrices(tokensForPricing),
-        getLocalizedTagNamesById(tagIds, locale),
-        getLocalizedEventTitlesById(eventIds, locale),
-        getLocalizedEventAdditionalContextsById(eventIds, locale),
-        getLocalizedEventRulesById(eventIds, locale),
+        getLocalizedEventFields(eventIds, locale),
         getSportsAggregatedVolumesByGroupKey([baseGroupKey]),
       ])
       const liveChartSeriesSlugs = await getEnabledLiveChartSeriesSlugs().catch((error) => {
@@ -4817,9 +4747,9 @@ export const EventRepository = {
             priceMap,
             lastTradeMap,
             localizedTagNamesById,
-            localizedEventTitlesById,
-            localizedEventAdditionalContextsById,
-            localizedEventRulesById,
+            localizedFields.titles,
+            localizedFields.contexts,
+            localizedFields.rules,
             liveChartSeriesSlugs,
           ),
         )
@@ -4835,7 +4765,7 @@ export const EventRepository = {
         })
 
       return { data: eventsWithMarkets, error: null }
-    })
+    }, 'getSportsEventGroupBySlug')
   },
 
   async getSeriesEventsBySeriesSlug(
@@ -4855,14 +4785,13 @@ export const EventRepository = {
     seriesSlug: string,
     isFinalEvent = false,
   ): Promise<QueryResult<EventLiveChartConfig | null>> {
-    return runQuery(async () => {
-      try {
-        return { data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent), error: null }
-      } catch (error) {
-        logLiveChartQueryFailure(seriesSlug, error)
-        throw error
-      }
-    })
+    return runQuery(
+      async () => ({
+        data: await getCachedLiveChartConfigBySeriesSlug(seriesSlug.trim(), isFinalEvent),
+        error: null,
+      }),
+      'getLiveChartConfigBySeriesSlug',
+    )
   },
 
   async getRelatedEventsBySlug(slug: string, options: RelatedEventOptions): Promise<QueryResult<RelatedEvent[]>> {

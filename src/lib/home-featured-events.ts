@@ -31,6 +31,7 @@ import { SettingsRepository } from '@/lib/db/queries/settings'
 import { event_tags, events, markets, tag_translations, tags } from '@/lib/db/schema/events/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { db } from '@/lib/drizzle'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
 import { buildPublicEventListVisibilityCondition } from '@/lib/event-visibility'
 import { resolveEventPagePath } from '@/lib/events-routing'
 import { formatDollarValueLabel } from '@/lib/formatters'
@@ -312,13 +313,21 @@ async function resolveFeaturedSportsEventPayload(event: Event, locale: Supported
   })
 }
 
-async function loadHomeFeaturedEvent(eventSlug: string, locale: SupportedLocale) {
+async function loadHomeFeaturedEventResult(eventSlug: string, locale: SupportedLocale) {
   'use cache'
-  cacheLife(HOME_INITIAL_EVENTS_CACHE_LIFE)
   cacheTag(cacheTags.event(eventSlug), cacheTags.eventsList, cacheTags.homeFeaturedEvents)
 
-  const { data } = await EventRepository.getEventBySlug(eventSlug, '', locale)
-  return data ? resolveFeaturedSportsEventPayload(data, locale) : null
+  const { data, error } = await EventRepository.getEventBySlug(eventSlug, '', locale)
+  if (error && error !== EVENT_NOT_FOUND) {
+    cacheLife({ stale: 30, revalidate: 30, expire: 60 })
+    return { event: null, failed: true }
+  }
+  cacheLife(HOME_INITIAL_EVENTS_CACHE_LIFE)
+  return { event: data ? await resolveFeaturedSportsEventPayload(data, locale) : null, failed: false }
+}
+
+async function loadHomeFeaturedEvent(eventSlug: string, locale: SupportedLocale) {
+  return (await loadHomeFeaturedEventResult(eventSlug, locale)).event
 }
 
 async function loadHomeFeaturedEvents(eventSlugs: string[], locale: SupportedLocale) {
@@ -337,13 +346,32 @@ async function loadHomeFeaturedEvents(eventSlugs: string[], locale: SupportedLoc
 
   const { data, error } = await EventRepository.getEventsBySlugs(normalizedSlugs, '', locale)
   if (error) {
-    const fallbackEvents = await Promise.all(
-      normalizedSlugs.map(async (requestedSlug) => {
-        const event = await loadHomeFeaturedEvent(requestedSlug, locale)
-        return event ? { requestedSlug, event } : null
-      }),
-    )
-    return fallbackEvents.filter((event): event is NonNullable<typeof event> => event !== null)
+    const fallbackEvents: { requestedSlug: string; event: Event }[] = []
+    let unavailable = false
+    for (let offset = 0; offset < normalizedSlugs.length; offset += 2) {
+      const results = await Promise.all(
+        normalizedSlugs.slice(offset, offset + 2).map(async (requestedSlug) => ({
+          requestedSlug,
+          ...(await loadHomeFeaturedEventResult(requestedSlug, locale)),
+        })),
+      )
+      for (const { requestedSlug, event, failed } of results) {
+        if (event) {
+          fallbackEvents.push({ requestedSlug, event })
+        }
+        unavailable ||= failed
+      }
+      if (results.every((result) => result.failed)) {
+        break
+      }
+    }
+    if (unavailable && fallbackEvents.length === 0) {
+      throw new Error('Failed to load featured event batch')
+    }
+    if (unavailable) {
+      cacheLife({ stale: 30, revalidate: 30, expire: 60 })
+    }
+    return fallbackEvents
   }
 
   const eventsBySlug = new Map((data ?? []).map((event) => [event.slug, event]))

@@ -54,63 +54,65 @@ describe('cached metadata and chart diagnostics', () => {
   })
 
   it.each(['resolved', 'archived'] as const)(
-    'keeps successful %s metadata on a bounded weekly policy',
+    'keeps successful %s route/title/tags on a bounded weekly policy',
     async (status) => {
-      mocks.select.mockReturnValueOnce(queryResult([{ ...event, status }]))
-      expect(await EventRepository.getEventTitleBySlug(event.slug, 'en')).toEqual({
-        data: { title: event.title },
-        error: null,
+      mocks.select.mockReturnValueOnce(queryResult([{ ...event, status, tag_slugs: ['crypto'] }]))
+      expect((await EventRepository.getEventRouteBySlug(event.slug)).data).toMatchObject({
+        id: event.id,
+        title: event.title,
+        status,
+        tags: [{ slug: 'crypto' }],
       })
+      expect(mocks.select).toHaveBeenCalledTimes(1)
       expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
       expect(mocks.cacheTag.mock.calls).toEqual([[cacheTags.event(event.slug)]])
-
-      mocks.cacheLife.mockClear()
-      mocks.select.mockReturnValueOnce(queryResult([{ ...event, status }])).mockReturnValueOnce(queryResult([]))
-      expect((await EventRepository.getEventRouteBySlug(event.slug)).data?.status).toBe(status)
-      expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
     },
   )
 
   it('keeps active metadata on its existing default policy', async () => {
     mocks.select.mockReturnValueOnce(queryResult([{ ...event, status: 'active' }]))
-    expect((await EventRepository.getEventTitleBySlug(event.slug, 'en')).data?.title).toBe(event.title)
-    expect(mocks.cacheLife).not.toHaveBeenCalled()
-    mocks.select.mockReturnValueOnce(queryResult([{ ...event, status: 'active' }])).mockReturnValueOnce(queryResult([]))
-    expect((await EventRepository.getEventRouteBySlug(event.slug)).data?.status).toBe('active')
+    expect((await EventRepository.getEventRouteBySlug(event.slug)).data?.title).toBe(event.title)
     expect(mocks.cacheLife).not.toHaveBeenCalled()
   })
 
   it('lets transient title and ordinary route failures recover with a short policy', async () => {
-    mocks.select.mockReturnValueOnce(queryResult([]))
-    expect((await EventRepository.getEventTitleBySlug(event.slug, 'en')).data).toBeNull()
+    mocks.select.mockImplementationOnce(() => {
+      throw new Error('Database unavailable')
+    })
+    expect((await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).error).toBeString()
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    mocks.select.mockReturnValueOnce(queryResult([])).mockReturnValueOnce(queryResult([]))
+    mocks.select.mockReturnValueOnce(queryResult([]))
     expect((await EventRepository.getEventRouteBySlug(event.slug)).data).toBeNull()
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    mocks.select.mockReturnValueOnce(queryResult([event])).mockReturnValueOnce(queryResult([]))
+    mocks.select.mockReturnValueOnce(queryResult([event]))
     expect((await EventRepository.getEventRouteBySlug(event.slug)).data?.status).toBe('resolved')
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
   })
 
   it('tags localized titles including fallback text and invalidates only translations actually written', async () => {
-    mocks.select.mockReturnValueOnce(queryResult([event])).mockReturnValueOnce(queryResult([]))
-    expect((await EventRepository.getEventTitleBySlug(event.slug, 'pt')).data?.title).toBe(event.title)
+    mocks.select.mockReturnValueOnce(queryResult([]))
+    expect(await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).toEqual({
+      data: null,
+      error: null,
+    })
     expect(mocks.cacheTag.mock.calls).toEqual([
-      [cacheTags.event(event.slug)],
-      [cacheTags.eventTranslation(event.id, 'pt')],
+      [cacheTags.event(event.slug), cacheTags.eventTranslation(event.id, 'pt')],
     ])
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
     invalidateEventTranslations([])
     expect(mocks.revalidateTag).not.toHaveBeenCalled()
     invalidateEventTranslations([{ event_id: event.id, locale: 'pt' }])
     expect(mocks.revalidateTag.mock.calls).toEqual([[cacheTags.eventTranslation(event.id, 'pt'), { expire: 0 }]])
-    mocks.select
-      .mockReturnValueOnce(queryResult([event]))
-      .mockReturnValueOnce(queryResult([{ event_id: event.id, title: 'Bitcoin sobe ou desce', source_hash: 'hash' }]))
-    expect((await EventRepository.getEventTitleBySlug(event.slug, 'pt')).data?.title).toBe('Bitcoin sobe ou desce')
+    mocks.select.mockReturnValueOnce(
+      queryResult([{ event_id: event.id, title: 'Bitcoin sobe ou desce', source_hash: 'hash' }]),
+    )
+    expect((await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).data).toBe(
+      'Bitcoin sobe ou desce',
+    )
   })
 
   it('logs Bun and SQLSTATE codes without leaking database messages or parameters', async () => {
-    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const logError = spyOn(console, 'error').mockImplementation(() => {})
     const cause = Object.assign(new Error('sensitive database connection details'), {
       code: 'ERR_POSTGRES_SERVER_ERROR',
       errno: '57014',
@@ -120,14 +122,20 @@ describe('cached metadata and chart diagnostics', () => {
         throw new Error('query, parameters and credentials', { cause })
       })
       expect((await EventRepository.getLiveChartConfigBySeriesSlug('btc-15m', true)).error).toBeString()
-      expect(warn.mock.calls).toEqual([
+      expect(logError.mock.calls).toEqual([
         [
-          'Event live chart query failed:',
-          { seriesSlug: 'btc-15m', code: 'ERR_POSTGRES_SERVER_ERROR', sqlState: '57014' },
+          'Database operation failed',
+          {
+            operation: 'getLiveChartConfigBySeriesSlug',
+            durationMs: expect.any(Number),
+            code: 'ERR_POSTGRES_SERVER_ERROR',
+            sqlstate: '57014',
+            category: 'timeout',
+          },
         ],
       ])
     } finally {
-      warn.mockRestore()
+      logError.mockRestore()
     }
   })
 })

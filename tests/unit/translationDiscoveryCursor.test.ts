@@ -9,16 +9,13 @@ const mocks = hoisted(() => ({
   select: mock(),
   insert: mock(),
   update: mock(),
+  getSettings: mock(),
 }))
 
 void mock.module('@/lib/drizzle', () => ({ db: mocks }))
-void mock.module('@/i18n/locale-settings', () => ({
-  loadAutomaticTranslationsEnabled: async () => true,
-  loadEnabledLocales: async () => ['en', 'de'],
-  loadRulesTranslationsEnabled: async () => false,
-}))
+void mock.module('@/lib/db/queries/settings', () => ({ SettingsRepository: { getSettings: mocks.getSettings } }))
 void mock.module('@/lib/ai/market-context-config', () => ({
-  loadOpenRouterProviderSettings: async () => ({ configured: true, apiKey: 'fixture', model: 'fixture' }),
+  parseOpenRouterProviderSettings: () => ({ configured: true, apiKey: 'fixture', model: 'fixture' }),
 }))
 void mock.module('@/lib/translations/cache', () => ({ invalidateEventTranslations: () => {} }))
 void mock.module('@/lib/sync/cron-route', () => ({
@@ -53,6 +50,10 @@ function sourceHash(title: string) {
 
 describe('translation discovery cursors', () => {
   beforeEach(() => {
+    mocks.getSettings.mockReset().mockResolvedValue({
+      data: { i18n: { enabled_locales: { value: JSON.stringify(['en', 'de']), updated_at: '' } } },
+      error: null,
+    })
     existingJobsPending = false
     sources = [...baselineSources]
     markers.clear()
@@ -160,6 +161,7 @@ describe('translation discovery cursors', () => {
     const request = new Request('https://example.test/api/sync/translations/enqueue')
     const first = await GET(request)
     expect(first.status).toBe(200)
+    expect(mocks.getSettings).toHaveBeenCalledTimes(1)
     expect(markers.get('deterministic')).toBe(markerFor(500))
     expect(markers.get('event-title')).toBe(markerFor(500))
     expect(reads.filter((read) => read.table === 'events')).toHaveLength(10)

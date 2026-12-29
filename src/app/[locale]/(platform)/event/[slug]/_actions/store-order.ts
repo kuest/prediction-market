@@ -2,6 +2,8 @@
 
 import { getExtracted } from 'next-intl/server'
 import { updateTag } from 'next/cache'
+import { unstable_rethrow } from 'next/navigation'
+import { after } from 'next/server'
 import { z } from 'zod'
 
 import type { SupportedLocale } from '@/i18n/locales'
@@ -9,10 +11,12 @@ import type { ArbitrageExecution } from '@/lib/arbitrage-execution'
 
 import { DEFAULT_LOCALE, resolveSupportedLocale, SUPPORTED_LOCALES } from '@/i18n/locales'
 import { parseArbitragePlacement } from '@/lib/arbitrage-execution'
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { cacheTags } from '@/lib/cache-tags'
 import { CLOB_ORDER_TYPE, MAX_CLOB_BATCH_ORDERS, MAX_ORDER_SUBMISSION_ORDERS, ORDER_TYPE } from '@/lib/constants'
 import { OrderRepository } from '@/lib/db/queries/order'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import { requireSumsubTradingApproval, SUMSUB_APPROVAL_REQUIRED_MESSAGE } from '@/lib/sumsub/enforcement'
@@ -393,16 +397,67 @@ async function readClobResponsePayload(response: { text?: () => Promise<string>;
   return { responseText, payload: isRecord(payload) ? payload : null }
 }
 
+type AcceptedOrder = Parameters<typeof OrderRepository.createOrders>[0][number]
+
+function scheduleAcceptedOrders(orders: AcceptedOrder[]) {
+  if (orders.length === 0) {
+    return
+  }
+  const orderIds = orders.map((order) => order.clob_order_id)
+  try {
+    after(async () => {
+      try {
+        const { error } = await OrderRepository.createOrders(orders)
+        if (error) {
+          console.error('CLOB accepted orders, but local persistence failed.', orderIds, error)
+        }
+      } catch {
+        console.error('CLOB accepted orders, but local persistence failed.', orderIds)
+      }
+    })
+  } catch {
+    console.error('CLOB accepted orders, but local persistence could not be scheduled.', orderIds)
+  }
+}
+
+function invalidateAcceptedOrderTag(tag: string) {
+  try {
+    updateTag(tag)
+  } catch {
+    console.error('CLOB accepted an order, but cache invalidation failed.')
+  }
+}
+
 export async function storeOrderAction(payload: StoreOrderInput): Promise<StoreOrderActionResult> {
-  const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true })
+  let user: Awaited<ReturnType<typeof UserRepository.getCurrentUser>>
+  try {
+    user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
+  } catch (error) {
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      throw error
+    }
+    return { error: await mapClobErrorMessage('internal_error', resolveSupportedLocale(payload?.locale)) }
+  }
   if (!user) {
     return { error: UNAUTHENTICATED_ERROR }
   }
-  if (!(await requireSumsubTradingApproval(user.id)).allowed) {
+  const approval = await requireSumsubTradingApproval(user.id)
+  if (approval.settings === null) {
+    return { error: await mapClobErrorMessage('internal_error', resolveSupportedLocale(payload?.locale)) }
+  }
+  if (!approval.allowed) {
     return { error: SUMSUB_APPROVAL_REQUIRED_MESSAGE }
   }
 
-  const auth = await getUserTradingAuthSecrets(user.id)
+  let auth: Awaited<ReturnType<typeof getUserTradingAuthSecrets>>
+  const authStartedAt = performance.now()
+  try {
+    auth = await getUserTradingAuthSecrets(user.id)
+  } catch (error) {
+    unstable_rethrow(error)
+    logDatabaseQueryError(error, 'getUserTradingAuthSecrets', performance.now() - authStartedAt)
+    return { error: await mapClobErrorMessage('internal_error', resolveSupportedLocale(payload?.locale)) }
+  }
   const clobAuth = auth?.clob
   if (!clobAuth) {
     return { error: TRADING_AUTH_REQUIRED_ERROR }
@@ -545,23 +600,29 @@ export async function storeOrderAction(payload: StoreOrderInput): Promise<StoreO
       return { error: await getLocalizedClobError(null) }
     }
 
-    const { locale: _locale, ...orderData } = validated.data
-    void OrderRepository.createOrder({
-      ...orderData,
-      salt: BigInt(orderData.salt),
-      maker_amount: BigInt(validated.data.maker_amount),
-      taker_amount: BigInt(validated.data.taker_amount),
-      nonce: BigInt(validated.data.nonce),
-      fee_rate_bps: Number(validated.data.fee_rate_bps),
-      expiration: BigInt(validated.data.expiration),
-      user_id: user.id,
-      affiliate_user_id: user.referred_by_user_id,
-      type: clobOrderType,
-      clob_order_id: clobOrderId,
-    })
+    try {
+      const { locale: _locale, ...orderData } = validated.data
+      scheduleAcceptedOrders([
+        {
+          ...orderData,
+          salt: BigInt(orderData.salt),
+          maker_amount: BigInt(validated.data.maker_amount),
+          taker_amount: BigInt(validated.data.taker_amount),
+          nonce: BigInt(validated.data.nonce),
+          fee_rate_bps: Number(validated.data.fee_rate_bps),
+          expiration: BigInt(validated.data.expiration),
+          user_id: user.id,
+          affiliate_user_id: user.referred_by_user_id,
+          type: clobOrderType,
+          clob_order_id: clobOrderId,
+        },
+      ])
+    } catch {
+      console.error('CLOB accepted an order, but local persistence preparation failed.', clobOrderId)
+    }
 
-    updateTag(cacheTags.activity(validated.data.slug))
-    updateTag(cacheTags.holders(validated.data.condition_id))
+    invalidateAcceptedOrderTag(cacheTags.activity(validated.data.slug))
+    invalidateAcceptedOrderTag(cacheTags.holders(validated.data.condition_id))
 
     return {
       error: null,
@@ -577,15 +638,35 @@ export async function storeOrderAction(payload: StoreOrderInput): Promise<StoreO
 }
 
 export async function storeOrdersAction(payloads: StoreOrderInput[]) {
-  const user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true })
+  let user: Awaited<ReturnType<typeof UserRepository.getCurrentUser>>
+  try {
+    user = await UserRepository.getCurrentUser({ disableCookieCache: true, minimal: true, throwOnError: true })
+  } catch (error) {
+    if (!(error instanceof AuthenticationUnavailableError)) {
+      throw error
+    }
+    return { error: await mapClobErrorMessage('internal_error', resolveBatchLocale(payloads)), results: null }
+  }
   if (!user) {
     return { error: UNAUTHENTICATED_ERROR, results: null }
   }
-  if (!(await requireSumsubTradingApproval(user.id)).allowed) {
+  const approval = await requireSumsubTradingApproval(user.id)
+  if (approval.settings === null) {
+    return { error: await mapClobErrorMessage('internal_error', resolveBatchLocale(payloads)), results: null }
+  }
+  if (!approval.allowed) {
     return { error: SUMSUB_APPROVAL_REQUIRED_MESSAGE, results: null }
   }
 
-  const auth = await getUserTradingAuthSecrets(user.id)
+  let auth: Awaited<ReturnType<typeof getUserTradingAuthSecrets>>
+  const authStartedAt = performance.now()
+  try {
+    auth = await getUserTradingAuthSecrets(user.id)
+  } catch (error) {
+    unstable_rethrow(error)
+    logDatabaseQueryError(error, 'getUserTradingAuthSecrets', performance.now() - authStartedAt)
+    return { error: await mapClobErrorMessage('internal_error', resolveBatchLocale(payloads)), results: null }
+  }
   const clobAuth = auth?.clob
   if (!clobAuth) {
     return { error: TRADING_AUTH_REQUIRED_ERROR, results: null }
@@ -756,6 +837,7 @@ export async function storeOrdersAction(payloads: StoreOrderInput[]) {
         }
 
         processedBatchCount += 1
+        const acceptedOrders: AcceptedOrder[] = []
         const batchResults = await Promise.all(
           payload.map(async (rawResult, index) => {
             const prepared = preparedBatch[index]
@@ -791,7 +873,7 @@ export async function storeOrdersAction(payloads: StoreOrderInput[]) {
 
             try {
               const { locale: _locale, ...orderData } = prepared.data
-              await OrderRepository.createOrder({
+              acceptedOrders.push({
                 ...orderData,
                 salt: BigInt(orderData.salt),
                 maker_amount: BigInt(orderData.maker_amount),
@@ -804,8 +886,8 @@ export async function storeOrdersAction(payloads: StoreOrderInput[]) {
                 type: prepared.clobOrderType,
                 clob_order_id: orderId,
               })
-            } catch (error) {
-              console.error('CLOB accepted a batch order, but local persistence failed.', error)
+            } catch {
+              console.error('CLOB accepted a batch order, but local persistence preparation failed.', orderId)
             }
 
             successfulSlugs.add(prepared.data.slug)
@@ -813,6 +895,7 @@ export async function storeOrdersAction(payloads: StoreOrderInput[]) {
             return { error: null, orderId }
           }),
         )
+        scheduleAcceptedOrders(acceptedOrders)
         results.push(...batchResults)
       } catch (error) {
         console.error('Failed to create order batch.', error)
@@ -839,8 +922,8 @@ export async function storeOrdersAction(payloads: StoreOrderInput[]) {
       }
     }
 
-    successfulSlugs.forEach((slug) => updateTag(cacheTags.activity(slug)))
-    successfulConditionIds.forEach((conditionId) => updateTag(cacheTags.holders(conditionId)))
+    successfulSlugs.forEach((slug) => invalidateAcceptedOrderTag(cacheTags.activity(slug)))
+    successfulConditionIds.forEach((conditionId) => invalidateAcceptedOrderTag(cacheTags.holders(conditionId)))
 
     return { error: null, results }
   } catch (error) {

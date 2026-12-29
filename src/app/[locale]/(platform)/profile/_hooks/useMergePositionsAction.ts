@@ -1,11 +1,13 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
 
+import { useExtracted } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSignTypedData } from 'wagmi'
 
 import type { SharesByCondition } from '@/app/[locale]/(platform)/event/[slug]/_hooks/useUserShareBalances'
 import type { MergeableMarket } from '@/app/[locale]/(platform)/profile/_components/MergePositionsDialog'
 import type { PublicPosition } from '@/app/[locale]/(platform)/profile/_components/PublicPositionItem'
+import type { PreparedMerge } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import type { ViemRpcUrls } from '@/lib/viem-network'
 import type { User } from '@/types'
 
@@ -13,6 +15,7 @@ import {
   fetchLockedSharesByCondition,
   fetchOnchainSharesByCondition,
   isActiveUserPositionsQueryKeyForAddress,
+  prepareAvailableMerges,
 } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import { toast } from '@/components/ui/toast'
 import { DEPOSIT_WALLET_BALANCE_QUERY_KEY } from '@/hooks/useBalance'
@@ -31,12 +34,6 @@ import { buildMergePositionCall } from '@/lib/wallet/transactions'
 import { useNotifications } from '@/stores/useNotifications'
 
 const MAX_MERGE_POSITION_CALLS_PER_BATCH = 25
-
-interface PreparedMerge {
-  conditionId: string
-  mergeAmount: number
-  isNegRisk: boolean
-}
 
 function isSplitFallbackError(error: unknown): error is Error & { successfulItems: PreparedMerge[] } {
   return (
@@ -67,6 +64,7 @@ export function useMergePositionsAction({
   viemRpcUrls,
   onSuccess,
 }: UseMergePositionsActionOptions) {
+  const t = useExtracted()
   const [isMergeProcessing, setIsMergeProcessing] = useState(false)
   const [mergeBatchCount, setMergeBatchCount] = useState(0)
   const handleMergeAllRef = useRef<() => void>(() => {})
@@ -159,42 +157,21 @@ export function useMergePositionsAction({
         fetchOnchainSharesByCondition(mergeableMarkets, user.deposit_wallet_address as `0x${string}`, viemRpcUrls),
       ])
 
-      const preparedMerges = mergeableMarkets
-        .filter(
-          (market) =>
-            market.mergeAmount > 0 &&
-            market.conditionId &&
-            Array.isArray(market.outcomeAssets) &&
-            market.outcomeAssets.length === 2,
-        )
-        .map((market) => {
-          const conditionId = market.conditionId as string
-          const onchainShares = onchainSharesByCondition[conditionId]
-          if (!onchainShares) {
-            return null
-          }
+      const preparedMerges = prepareAvailableMerges(mergeableMarkets, availabilityByCondition, onchainSharesByCondition)
 
-          const [firstOutcome, secondOutcome] = market.outcomeAssets
-          const locked = availabilityByCondition[conditionId]?.lockedShares ?? {}
-          const availableFirst = Math.max(0, (onchainShares[firstOutcome] ?? 0) - (locked[firstOutcome] ?? 0))
-          const availableSecond = Math.max(0, (onchainShares[secondOutcome] ?? 0) - (locked[secondOutcome] ?? 0))
-          const safeMergeAmount = Math.min(market.mergeAmount, availableFirst, availableSecond)
-          const normalizedMergeAmount = Math.floor(safeMergeAmount * 100 + 1e-8) / 100
-
-          if (!Number.isFinite(normalizedMergeAmount) || normalizedMergeAmount <= 0) {
-            return null
-          }
-
-          return {
-            conditionId,
-            mergeAmount: normalizedMergeAmount,
-            isNegRisk: market.isNegRisk,
-          }
-        })
-        .filter((entry): entry is PreparedMerge => Boolean(entry))
-
+      const availabilityIncomplete = mergeableMarkets.some(
+        (market) =>
+          !availabilityByCondition[market.conditionId] ||
+          !market.outcomeAssets.every((asset) =>
+            Number.isFinite(onchainSharesByCondition[market.conditionId]?.[asset]),
+          ),
+      )
       if (preparedMerges.length === 0) {
-        toast.info('No eligible pairs to merge.')
+        if (availabilityIncomplete) {
+          toast.error(t('Market data is temporarily unavailable. Please try again shortly.'))
+        } else {
+          toast.info('No eligible pairs to merge.')
+        }
         setMergeBatchCount(0)
         return
       }
@@ -256,6 +233,8 @@ export function useMergePositionsAction({
         } else {
           toast.error('Some positions could not be merged. Please try again.')
         }
+      } else if (availabilityIncomplete) {
+        toast.error(t('Market data is temporarily unavailable. Please try again shortly.'))
       } else {
         onSuccess?.()
       }
@@ -292,6 +271,7 @@ export function useMergePositionsAction({
     retryMergeAfterTradingSetup,
     user,
     viemRpcUrls,
+    t,
   ])
 
   useEffect(

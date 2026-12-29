@@ -1,12 +1,22 @@
+import { unstable_rethrow } from 'next/navigation'
 import { NextResponse } from 'next/server'
 
 import type { OpenOrderOutcomeMeta } from '@/lib/clob-open-orders'
 import type { ClobOrderType, UserOpenOrder } from '@/types'
 
-import { mapClobOpenOrder, normalizeClobId, normalizeClobOpenOrdersResponse } from '@/lib/clob-open-orders'
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
+import {
+  ClobOpenOrdersUnavailableError,
+  mapClobOpenOrder,
+  normalizeClobId,
+  normalizeClobOpenOrdersResponse,
+  OpenOrderMetadataUnavailableError,
+} from '@/lib/clob-open-orders'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { EventRepository } from '@/lib/db/queries/event'
 import { UserRepository } from '@/lib/db/queries/user'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
 import { buildClobHmacSignature } from '@/lib/hmac'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import { TRADING_AUTH_REQUIRED_ERROR } from '@/lib/trading-auth/errors'
@@ -26,13 +36,14 @@ interface ClobOpenOrder {
   size_matched: string
   asset_id: string
   expiration?: string
-  created_at: string
+  created_at: string | number
   updated_at: string
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
+  const startedAt = performance.now()
   try {
-    const user = await UserRepository.getCurrentUser({ minimal: true })
+    const user = await UserRepository.getCurrentUser({ minimal: true, throwOnError: true })
     const { slug } = await params
 
     if (!slug) {
@@ -40,7 +51,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     }
 
     if (!user) {
-      return NextResponse.json({ data: [], next_cursor: '' })
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 })
     }
 
     const { clobUrl } = resolvePublicRuntimeEnv(process.env)
@@ -53,38 +64,68 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     const { searchParams } = new URL(request.url)
     const conditionIdParam = searchParams.get('conditionId')
     const nextCursor = searchParams.get('next_cursor')?.trim() || undefined
-    const conditionId = conditionIdParam && conditionIdParam.trim().length > 0 ? conditionIdParam.trim() : undefined
-
-    const { data: marketMetadata, error: marketError } = await EventRepository.getEventMarketMetadata(slug)
-    if (marketError || !marketMetadata || marketMetadata.length === 0) {
-      return NextResponse.json({ data: [], next_cursor: '' })
+    const conditionId = conditionIdParam?.trim() || undefined
+    if (conditionIdParam !== null && !conditionId) {
+      return NextResponse.json({ error: 'Missing conditionId.' }, { status: 400 })
     }
 
-    const targetMarkets = conditionId
-      ? marketMetadata.filter((market) => normalizeClobId(market.condition_id) === normalizeClobId(conditionId))
-      : marketMetadata
-
-    if (!targetMarkets.length) {
-      return NextResponse.json({ data: [], next_cursor: '' })
+    const scopedMetadata = conditionId ? await EventRepository.getEventMarketMetadata(slug, conditionId) : null
+    if (
+      scopedMetadata?.error === EVENT_NOT_FOUND ||
+      (scopedMetadata && !scopedMetadata.error && scopedMetadata.data?.length === 0)
+    ) {
+      return NextResponse.json({ error: 'Market or event not found.' }, { status: 404 })
+    }
+    if (scopedMetadata && (scopedMetadata.error || !scopedMetadata.data)) {
+      return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
     }
 
-    const { marketMap, outcomeMap } = buildMarketLookups(targetMarkets)
+    const normalizedConditionId = normalizeClobId(conditionId)
+    const scopedMarket = scopedMetadata?.data?.find(
+      (market) => normalizeClobId(market.condition_id) === normalizedConditionId,
+    )
+    if (scopedMetadata && !scopedMarket) {
+      return NextResponse.json({ error: 'Market not found.' }, { status: 404 })
+    }
 
     const { data: clobOrders, next_cursor } = await fetchClobOpenOrders({
       clobUrl,
-      market: conditionId,
+      market: scopedMarket?.condition_id ?? conditionId,
       userAddress: user.address,
       auth: tradingAuth.clob,
       nextCursor,
     })
+    if (conditionId && clobOrders.some((order) => normalizeClobId(order.market) !== normalizedConditionId)) {
+      throw new ClobOpenOrdersUnavailableError('Invalid open orders market.')
+    }
 
+    const metadata =
+      scopedMetadata ??
+      (await EventRepository.getEventMarketMetadata(slug, [...new Set(clobOrders.map((order) => order.market.trim()))]))
+    if (metadata.error === EVENT_NOT_FOUND) {
+      return NextResponse.json({ error: 'Event not found.' }, { status: 404 })
+    }
+    if (metadata.error || !metadata.data) {
+      return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
+    }
+
+    const { marketMap, outcomeMap } = buildMarketLookups(metadata.data)
     const normalizedOrders = clobOrders
       .map((order) => mapClobOpenOrder(order, marketMap, outcomeMap))
       .filter((order): order is UserOpenOrder => Boolean(order))
     return NextResponse.json({ data: normalizedOrders, next_cursor })
   } catch (error) {
-    console.error('API Error:', error)
-    return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 500 })
+    unstable_rethrow(error)
+    if (error instanceof ClobOpenOrdersUnavailableError) {
+      return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 502 })
+    }
+    if (error instanceof AuthenticationUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 })
+    }
+    if (!(error instanceof OpenOrderMetadataUnavailableError)) {
+      logDatabaseQueryError(error, 'event open orders', performance.now() - startedAt)
+    }
+    return NextResponse.json({ error: DEFAULT_ERROR_MESSAGE }, { status: 503 })
   }
 }
 
@@ -123,6 +164,7 @@ function buildMarketLookups(
         return
       }
       outcomeMap.set(tokenKey, {
+        conditionId: market.condition_id,
         index: outcome.outcome_index,
         text: outcome.outcome_text || '',
       })
@@ -146,7 +188,7 @@ async function fetchClobOpenOrders({
   nextCursor?: string
 }): Promise<{ data: ClobOpenOrder[]; next_cursor: string }> {
   if (!clobUrl) {
-    throw new Error('CLOB_URL is not configured.')
+    throw new ClobOpenOrdersUnavailableError('CLOB_URL is not configured.')
   }
 
   const searchParams = new URLSearchParams()
@@ -175,12 +217,12 @@ async function fetchClobOpenOrders({
       KUEST_SIGNATURE: signature,
     },
     signal: AbortSignal.timeout(5_000),
+  }).catch(() => {
+    throw new ClobOpenOrdersUnavailableError('Failed to fetch open orders.')
   })
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => null)
-    const message = typeof payload?.error === 'string' ? payload.error : undefined
-    throw new Error(message || `Failed to fetch open orders (status ${response.status})`)
+    throw new ClobOpenOrdersUnavailableError(`Failed to fetch open orders (status ${response.status})`)
   }
 
   const result = await response.json().catch(() => null)

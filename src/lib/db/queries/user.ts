@@ -2,15 +2,18 @@ import type { SQL } from 'drizzle-orm'
 
 import { asc, count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { headers } from 'next/headers'
+import { unstable_rethrow } from 'next/navigation'
 
 import type { DepositWalletStatus, MarketOrderType, User } from '@/types'
 
 import { auth } from '@/lib/auth'
+import { AuthenticationUnavailableError } from '@/lib/auth-unavailable-error'
 import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { AffiliateRepository } from '@/lib/db/queries/affiliate'
 import { affiliate_referrals } from '@/lib/db/schema/affiliates/tables'
 import { accounts, sessions, two_factors, users, verifications, wallets } from '@/lib/db/schema/auth/tables'
 import { orders } from '@/lib/db/schema/orders/tables'
+import { logDatabaseQueryError } from '@/lib/db/utils/query-error'
 import { runQuery } from '@/lib/db/utils/run-query'
 import { isDepositWalletDeployed } from '@/lib/deposit-wallet'
 import { db } from '@/lib/drizzle'
@@ -213,7 +216,9 @@ export const UserRepository = {
   async getCurrentUser({
     disableCookieCache = false,
     minimal = false,
-  }: { disableCookieCache?: boolean; minimal?: boolean } = {}) {
+    throwOnError = false,
+  }: { disableCookieCache?: boolean; minimal?: boolean; throwOnError?: boolean } = {}) {
+    const startedAt = performance.now()
     try {
       const session = await auth.api.getSession({
         query: {
@@ -246,7 +251,12 @@ export const UserRepository = {
       await ensureUserDepositWallet(user)
 
       return user
-    } catch {
+    } catch (error) {
+      unstable_rethrow(error)
+      if (throwOnError) {
+        logDatabaseQueryError(error, 'getCurrentUser', performance.now() - startedAt)
+        throw new AuthenticationUnavailableError()
+      }
       return null
     }
   },
