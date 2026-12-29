@@ -600,6 +600,44 @@ async function getLocalizedEventRulesById(
   )
 }
 
+async function getLocalizedSingleEventFields(eventId: string, locale: SupportedLocale) {
+  const titles = new Map<string, string>()
+  const contexts = new Map<string, { value: string; sourceHash: string | null }>()
+  const rules = new Map<string, { value: string; sourceHash: string | null }>()
+  if (locale === DEFAULT_LOCALE) {
+    return { titles, contexts, rules }
+  }
+
+  const [row] = await db
+    .select({
+      title: sql<
+        string | null
+      >`CASE WHEN NULLIF(TRIM(COALESCE(${event_translations.source_hash}, '')), '') IS NOT NULL THEN ${event_translations.title} END`,
+      additional_context: sql<
+        string | null
+      >`CASE WHEN NULLIF(TRIM(COALESCE(${event_translations.additional_context}, '')), '') IS NOT NULL THEN ${event_translations.additional_context} END`,
+      additional_context_source_hash: event_translations.additional_context_source_hash,
+      rules: sql<
+        string | null
+      >`CASE WHEN NULLIF(TRIM(COALESCE(${event_translations.rules}, '')), '') IS NOT NULL THEN ${event_translations.rules} END`,
+      rules_source_hash: event_translations.rules_source_hash,
+    })
+    .from(event_translations)
+    .where(and(eq(event_translations.event_id, eventId), eq(event_translations.locale, locale)))
+    .limit(1)
+
+  if (typeof row?.title === 'string') {
+    titles.set(eventId, row.title)
+  }
+  if (typeof row?.additional_context === 'string') {
+    contexts.set(eventId, { value: row.additional_context.trim(), sourceHash: row.additional_context_source_hash })
+  }
+  if (typeof row?.rules === 'string') {
+    rules.set(eventId, { value: row.rules.trim(), sourceHash: row.rules_source_hash })
+  }
+  return { titles, contexts, rules }
+}
+
 function toOptionalNumber(value: unknown): number | null {
   if (value === null || value === undefined) {
     return null
@@ -964,6 +1002,24 @@ async function getEnabledLiveChartSeriesSlugs() {
   )
 }
 
+async function getSingleEventLiveChartSeriesSlugs(event: DrizzleEventResult, scope?: 'page') {
+  const seriesSlug = event.series_slug?.trim()
+  if (!seriesSlug || event.markets.length !== 1) {
+    return new Set<string>()
+  }
+  if (scope === 'page' && event.status === 'resolved' && !event.sports && seriesSlug === seriesSlug.toLowerCase()) {
+    try {
+      const config = await getCachedLiveChartConfigBySeriesSlug(seriesSlug, true)
+      if (config) {
+        return config.enabled ? new Set([seriesSlug]) : new Set<string>()
+      }
+    } catch {
+      return getEnabledLiveChartSeriesSlugs()
+    }
+  }
+  return getEnabledLiveChartSeriesSlugs()
+}
+
 function eventResource(
   event: DrizzleEventResult,
   userId: string,
@@ -1180,6 +1236,7 @@ async function buildEventResource(
   userId: string,
   sportsSlugResolver: SportsSlugResolver | Promise<SportsSlugResolver>,
   locale: SupportedLocale = DEFAULT_LOCALE,
+  scope?: 'page',
 ): Promise<Event> {
   const outcomeTokenIds = (eventResult.markets ?? []).flatMap((market: any) =>
     (market.condition?.outcomes ?? []).map((outcome: any) => outcome.token_id).filter(Boolean),
@@ -1196,19 +1253,15 @@ async function buildEventResource(
     priceMap,
     lastTradeMap,
     localizedTagNamesById,
-    localizedEventTitlesById,
-    localizedEventAdditionalContextsById,
-    localizedEventRulesById,
+    localizedFields,
     liveChartSeriesSlugs,
     resolvedSportsSlugResolver,
   ] = await Promise.all([
     fetchOutcomePrices(outcomeTokenIds),
     fetchLastTradePrices(outcomeTokenIds),
     getLocalizedTagNamesById(tagIds, locale),
-    getLocalizedEventTitlesById([eventResult.id], locale),
-    getLocalizedEventAdditionalContextsById([eventResult.id], locale),
-    getLocalizedEventRulesById([eventResult.id], locale),
-    getEnabledLiveChartSeriesSlugs(),
+    getLocalizedSingleEventFields(eventResult.id, locale),
+    getSingleEventLiveChartSeriesSlugs(eventResult, scope),
     sportsSlugResolver,
   ])
   return eventResource(
@@ -1218,9 +1271,9 @@ async function buildEventResource(
     priceMap,
     lastTradeMap,
     localizedTagNamesById,
-    localizedEventTitlesById,
-    localizedEventAdditionalContextsById,
-    localizedEventRulesById,
+    localizedFields.titles,
+    localizedFields.contexts,
+    localizedFields.rules,
     liveChartSeriesSlugs,
   )
 }
@@ -2033,6 +2086,8 @@ async function getCachedLiveChartConfigBySeriesSlug(
 
   return row[0] ?? null
 }
+
+let supportsPageMetadataProjection = true
 
 export const EventRepository = {
   async listAdminSeriesSlugs(creatorWalletAddresses: string[]): Promise<QueryResult<string[]>> {
@@ -4153,30 +4208,55 @@ export const EventRepository = {
     slug: string,
     userId: string = '',
     locale: SupportedLocale = DEFAULT_LOCALE,
+    scope?: 'page',
   ): Promise<QueryResult<Event>> {
     return runQuery(async () => {
-      const eventResult = (await db.query.events.findFirst({
-        where: { RAW: (table) => and(eq(table.slug, slug), eq(table.is_hidden, false))! },
-        with: {
-          markets: {
-            with: {
-              sports: true,
-              condition: {
-                with: { outcomes: true },
+      function loadEvent(projectMetadata: boolean) {
+        return db.query.events.findFirst({
+          where: { RAW: (table) => and(eq(table.slug, slug), eq(table.is_hidden, false))! },
+          with: {
+            markets: {
+              ...(projectMetadata && {
+                columns: { metadata: false },
+                extras: {
+                  metadata: (table) =>
+                    sql<
+                      string | null
+                    >`CASE WHEN ${table.is_resolved} AND ${table.metadata} IS JSON OBJECT AND pg_input_is_valid(${table.metadata}, 'jsonb') THEN (${table.metadata}::jsonb - ARRAY['event','sports','outcomes'])::text ELSE ${table.metadata} END`,
+                },
+              }),
+              with: {
+                sports: true,
+                condition: {
+                  with: { outcomes: true },
+                },
               },
             },
-          },
-          eventTags: {
-            with: { tag: true },
-          },
-          sports: true,
-          ...(userId && {
-            bookmarks: {
-              where: { RAW: (table) => eq(table.user_id, userId) },
+            eventTags: {
+              with: { tag: true },
             },
-          }),
-        },
-      })) as DrizzleEventResult
+            sports: true,
+            ...(userId && {
+              bookmarks: {
+                where: { RAW: (table) => eq(table.user_id, userId) },
+              },
+            }),
+          },
+        })
+      }
+
+      let eventResult: DrizzleEventResult
+      try {
+        eventResult = (await loadEvent(scope === 'page' && supportsPageMetadataProjection)) as DrizzleEventResult
+      } catch (error) {
+        const cause = error instanceof Error ? error.cause : undefined
+        const sqlState = cause && typeof cause === 'object' && 'errno' in cause ? cause.errno : null
+        if (scope !== 'page' || !supportsPageMetadataProjection || (sqlState !== '42601' && sqlState !== '42883')) {
+          throw error
+        }
+        eventResult = (await loadEvent(false)) as DrizzleEventResult
+        supportsPageMetadataProjection = false
+      }
 
       if (!eventResult) {
         throw new Error('Event not found')
@@ -4190,7 +4270,7 @@ export const EventRepository = {
         Boolean(sports?.sports_series_slug?.trim()) ||
         Boolean(toOptionalStringArray(sports?.sports_tags)?.length)
       const sportsSlugResolver = hasSportsSlugInputs ? getSportsSlugResolverFromDb() : buildSportsSlugResolver([])
-      const transformedEvent = await buildEventResource(hydratedEventResult, userId, sportsSlugResolver, locale)
+      const transformedEvent = await buildEventResource(hydratedEventResult, userId, sportsSlugResolver, locale, scope)
 
       return { data: transformedEvent, error: null }
     })

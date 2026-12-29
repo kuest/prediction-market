@@ -62,7 +62,7 @@ export async function loadEventPagePublicContentData(
 
   const [marketContextSettings, eventResult] = await Promise.all([
     loadMarketContextSettings(),
-    EventRepository.getEventBySlug(eventSlug, '', locale),
+    EventRepository.getEventBySlug(eventSlug, '', locale, 'page'),
   ])
 
   const marketContextEnabled = marketContextSettings.enabled && Boolean(marketContextSettings.apiKey)

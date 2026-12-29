@@ -58,6 +58,7 @@ describe('event page first-load data', () => {
     const result = await loadEventPagePublicContentData(event.slug, 'en')
 
     expect(result?.event).toBe(archived)
+    expect(mocks.event).toHaveBeenCalledWith(event.slug, '', 'en', 'page')
     expect(result?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
     expect(mocks.series).not.toHaveBeenCalled()
     expect(mocks.chart).toHaveBeenCalledWith('btc-5m', true)

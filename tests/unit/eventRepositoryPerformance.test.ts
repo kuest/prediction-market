@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { createHash } from 'node:crypto'
 
 import { event_live_chart_configs } from '@/lib/db/schema/events/tables'
 import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
@@ -206,6 +207,142 @@ describe('event repository first-load queries', () => {
       sell_price: 0.41,
       last_trade_price: 0.42,
     })
+  })
+
+  it('projects only page metadata and combines localized fields without changing historical prices', async () => {
+    const slug = 'btc-updown-15m-1792299600'
+    const source = {
+      id: 'btc',
+      slug,
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      rules: 'Original rules',
+      additional_context: 'Original context',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-5m',
+      eventTags: [],
+      markets: [
+        {
+          condition_id: 'condition-1',
+          title: 'Up or down',
+          slug,
+          is_resolved: true,
+          metadata: JSON.stringify({ mirror_resolution_type: 'chainlink', accepting_orders: false }),
+          condition: {
+            payout_denominator: 1,
+            payout_numerators: [1, 0],
+            outcomes: [
+              { token_id: 'up-token', outcome_index: 0, outcome_text: 'Up', payout_value: 1 },
+              { token_id: 'down-token', outcome_index: 1, outcome_text: 'Down', payout_value: 0 },
+            ],
+          },
+        },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    function hash(value: string) {
+      return createHash('sha256').update(value).digest('hex')
+    }
+    mocks.select
+      .mockReturnValueOnce(
+        queryResult(
+          Promise.resolve([
+            {
+              title: 'Bitcoin hoch oder runter',
+              additional_context: ' Übersetzter Kontext ',
+              additional_context_source_hash: hash(source.additional_context),
+              rules: ' Übersetzte Regeln ',
+              rules_source_hash: hash(source.rules),
+            },
+          ]),
+        ),
+      )
+      .mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-5m', enabled: true }])))
+    mocks.outcomePrices.mockResolvedValue(
+      new Map([
+        ['up-token', { buy: 0.98, sell: 0.98 }],
+        ['down-token', { buy: 0.02, sell: 0.02 }],
+      ]),
+    )
+    stubGlobal(
+      'fetch',
+      mock(async () =>
+        Response.json([
+          { token_id: 'up-token', price: '0.97' },
+          { token_id: 'down-token', price: '0.03' },
+        ]),
+      ),
+    )
+
+    const result = await EventRepository.getEventBySlug(slug, '', 'de', 'page')
+    expect(result.error).toBeNull()
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.columns).toEqual({ metadata: false })
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata).toBeFunction()
+    expect(mocks.select).toHaveBeenCalledTimes(2)
+    expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('additional_context_source_hash')
+    expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('rules_source_hash')
+    expect(mocks.select.mock.calls[1]?.[0]).toHaveProperty('provider')
+    expect(result.data).toMatchObject({
+      title: 'Bitcoin hoch oder runter',
+      additional_context: 'Übersetzter Kontext',
+      rules: 'Übersetzte Regeln',
+      has_live_chart: true,
+    })
+    expect(result.data?.markets[0]).toMatchObject({
+      price: 0.98,
+      accepting_orders: false,
+      outcomes: [
+        { payout_value: 1, buy_price: 0.98, last_trade_price: 0.97 },
+        { payout_value: 0, buy_price: 0.02, last_trade_price: 0.03 },
+      ],
+    })
+
+    mocks.select.mockReset().mockReturnValue(queryResult(Promise.resolve([{ series_slug: 'btc-5m' }])))
+    await EventRepository.getEventBySlug(slug, '', 'en')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('columns')
+  })
+
+  it('falls back to the original query on PostgreSQL versions without the projection functions', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: null,
+      eventTags: [],
+      markets: [],
+    }
+    mocks.findFirst
+      .mockRejectedValueOnce(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
+      .mockResolvedValueOnce(source)
+    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(2)
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets).toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('extras')
+    mocks.findFirst.mockResolvedValueOnce(source)
+    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(3)
+    expect(mocks.findFirst.mock.calls[2]?.[0].with.markets).not.toHaveProperty('extras')
+  })
+
+  it('does not read global chart configuration for events without a single configured series', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: null,
+      eventTags: [],
+      markets: [],
+    })
+    const result = await EventRepository.getEventBySlug('bitcoin-round', '', 'en', 'page')
+    expect(result.error).toBeNull()
+    expect(result.data?.has_live_chart).toBe(false)
+    expect(mocks.select).not.toHaveBeenCalled()
   })
 
   it.each([
