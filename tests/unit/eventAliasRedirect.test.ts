@@ -128,7 +128,7 @@ describe('settled event alias redirect', () => {
     expect(response.headers.get('Set-Cookie')).toBeNull()
     expect(response.headers.get('X-Event-Alias-Deployment')).toBe(deploymentId)
     expect(mocks.route).toHaveBeenCalledTimes(1)
-    expect(mocks.route).toHaveBeenCalledWith(slug)
+    expect(mocks.route).toHaveBeenCalledWith(slug, 'alias')
   })
 
   it.each([

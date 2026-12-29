@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: RouteContext<'/api/event
     return new Response(null, { status: 400, headers: { 'Cache-Control': 'no-store' } })
   }
 
-  const { data } = await EventRepository.getEventRouteBySlug(slug)
+  const { data } = await EventRepository.getEventRouteBySlug(slug, 'alias')
   const shouldRedirect = Boolean(data && isRedundantSettledUpDownMarket(data, slug))
   const maxAge = shouldRedirect ? 86_400 : 30
 
