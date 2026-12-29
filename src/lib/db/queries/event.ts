@@ -19,6 +19,7 @@ import {
   SQL,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { cacheLife, cacheTag } from 'next/cache'
 import { createHash } from 'node:crypto'
 
@@ -655,12 +656,18 @@ function toOptionalNumber(value: unknown): number | null {
   return Number.isFinite(numericValue) ? numericValue : null
 }
 
-function buildSportsVolumeGroupKeySql() {
+function buildSportsVolumeGroupKeySql(
+  sports: {
+    sports_parent_event_id: Column
+    sports_event_id: Column
+    sports_event_slug: Column
+  } = event_sports,
+) {
   return sql<string>`
     COALESCE(
-      NULLIF(TRIM(COALESCE(${event_sports.sports_parent_event_id}::text, '')), ''),
-      NULLIF(TRIM(COALESCE(${event_sports.sports_event_id}, '')), ''),
-      NULLIF(LOWER(TRIM(COALESCE(${event_sports.sports_event_slug}, ''))), '')
+      NULLIF(TRIM(COALESCE(${sports.sports_parent_event_id}::text, '')), ''),
+      NULLIF(TRIM(COALESCE(${sports.sports_event_id}, '')), ''),
+      NULLIF(LOWER(TRIM(COALESCE(${sports.sports_event_slug}, ''))), '')
     )
   `
 }
@@ -4240,7 +4247,7 @@ export const EventRepository = {
       series_slug: string | null
       status: string
       total_markets_count: number | null
-      market_exists?: boolean | null
+      market_exists?: boolean
       sports_sport_slug: string | null
       sports_league_slug: string | null
       sports_event_slug: string | null
@@ -4258,7 +4265,7 @@ export const EventRepository = {
         series_slug: string | null
         status: string
         total_markets_count: number | null
-        market_exists?: boolean | null
+        market_event_slug?: string | null
         sports_sport_slug: string | null
         sports_league_slug: string | null
         sports_series_slug: string | null
@@ -4266,6 +4273,8 @@ export const EventRepository = {
         sports_tags: unknown
       }
 
+      const groupedSports = alias(event_sports, 'grouped_sports')
+      const groupedEvents = alias(events, 'grouped_events')
       const [result, tagRows] = await Promise.all([
         db
           .select({
@@ -4275,12 +4284,26 @@ export const EventRepository = {
             status: events.status,
             total_markets_count: events.total_markets_count,
             ...(marketSlug && {
-              market_exists: sql<boolean | null>`CASE WHEN ${event_sports.event_id} IS NOT NULL THEN NULL ELSE ${exists(
+              market_event_slug: sql<string | null>`CASE WHEN ${exists(
                 db
                   .select({ id: markets.condition_id })
                   .from(markets)
                   .where(and(eq(markets.event_id, events.id), eq(markets.slug, marketSlug))),
-              )} END`,
+              )} THEN ${events.slug} WHEN ${event_sports.event_id} IS NULL THEN NULL ELSE (
+                ${db
+                  .select({ slug: groupedEvents.slug })
+                  .from(markets)
+                  .innerJoin(groupedSports, eq(groupedSports.event_id, markets.event_id))
+                  .innerJoin(groupedEvents, eq(groupedEvents.id, groupedSports.event_id))
+                  .where(
+                    and(
+                      eq(markets.slug, marketSlug),
+                      eq(groupedEvents.is_hidden, false),
+                      eq(buildSportsVolumeGroupKeySql(groupedSports), buildSportsVolumeGroupKeySql()),
+                    ),
+                  )
+                  .limit(1)}
+              ) END`,
             }),
             sports_sport_slug: event_sports.sports_sport_slug,
             sports_league_slug: event_sports.sports_league_slug,
@@ -4305,6 +4328,9 @@ export const EventRepository = {
         return { data: null, error: EVENT_NOT_FOUND }
       }
 
+      if (eventRow.market_event_slug && eventRow.market_event_slug !== eventRow.slug) {
+        cacheTag(cacheTags.event(eventRow.market_event_slug))
+      }
       const normalizedSportsTags = toOptionalStringArray(eventRow.sports_tags)
       const hasSportsSlugInputs =
         Boolean(eventRow.sports_sport_slug?.trim()) ||
@@ -4318,7 +4344,7 @@ export const EventRepository = {
           series_slug: eventRow.series_slug,
           status: eventRow.status,
           total_markets_count: eventRow.total_markets_count,
-          ...(marketSlug && { market_exists: eventRow.market_exists }),
+          ...(marketSlug && { market_exists: Boolean(eventRow.market_event_slug) }),
           sports_sport_slug: sportsSlugResolver
             ? resolveCanonicalSportsSportSlug(sportsSlugResolver, {
                 sportsSportSlug: eventRow.sports_sport_slug,
@@ -4343,7 +4369,7 @@ export const EventRepository = {
       } else {
         cacheLife({ stale: 30, revalidate: 15, expire: 30 })
       }
-    } else if (!result.data) {
+    } else if (!result.data || result.data.market_exists === false) {
       cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
     } else if (isFinalEventPageStatus(result.data.status)) {
       cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)

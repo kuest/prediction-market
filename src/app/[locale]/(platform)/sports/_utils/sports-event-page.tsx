@@ -252,7 +252,7 @@ export async function renderSportsVerticalEventMarketPage({
   }
   const allMarkets = mergeSportsGamesCardMarkets(targetGroup.marketViewCards.map((view) => view.card))
 
-  if (!allMarkets.some((candidate) => candidate.slug === market)) {
+  if (!groupedEvents?.some((candidateEvent) => candidateEvent.markets.some((candidate) => candidate.slug === market))) {
     notFound()
   }
 

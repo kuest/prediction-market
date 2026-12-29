@@ -126,7 +126,7 @@ export async function buildEventPageMetadata({
     !title ||
     !shellData.route ||
     (marketSlug &&
-      shellData.route.market_exists === false &&
+      shellData.route.market_exists !== true &&
       !isRedundantSettledUpDownMarket(shellData.route, marketSlug))
   ) {
     notFound()

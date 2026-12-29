@@ -140,6 +140,45 @@ describe('event repository first-load queries', () => {
     })
   })
 
+  it('tags matching grouped sports market owners and retries absent market validation', async () => {
+    const slug = 'match-event'
+    const event = { slug, market_event_slug: 'match-auxiliary', status: 'resolved' }
+    let roundTrips = 0
+    function routeQuery(row: typeof event | { slug: string; market_event_slug: null; status: string }) {
+      mocks.select
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            throw new Error('Direct existence query must stay in SQL')
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            throw new Error('Group existence query must stay in SQL')
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([row]), () => {
+            roundTrips++
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            roundTrips++
+          }),
+        )
+    }
+    routeQuery(event)
+    expect((await EventRepository.getEventRouteBySlug(slug, undefined, 'aux-market')).data?.market_exists).toBe(true)
+    expect(mocks.cacheTag).toHaveBeenCalledWith('event:match-auxiliary')
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+    routeQuery({ ...event, market_event_slug: null })
+    expect((await EventRepository.getEventRouteBySlug(slug, undefined, 'invalid-market')).data?.market_exists).toBe(
+      false,
+    )
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    expect(roundTrips).toBe(4)
+  })
+
   it('uses a short alias cache lifetime on transient errors, then a long lifetime on recovery', async () => {
     const slug = 'btc-updown-15m-1793623500'
     mocks.select
