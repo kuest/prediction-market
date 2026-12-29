@@ -874,7 +874,6 @@ describe('sync events route', () => {
 
   it('repairs missing event images only from conditions with the event creator', async () => {
     const creator = '0xabcdef0000000000000000000000000000000001'
-    const foreignCreator = '0xabcdef0000000000000000000000000000000002'
     const ownerAsset = 'A'.repeat(43)
     const foreignAsset = 'B'.repeat(43)
     const updates: unknown[] = []
@@ -891,39 +890,29 @@ describe('sync events route', () => {
     mocks.select.mockImplementation((fields: Record<string, unknown>) => {
       let rows: unknown[] = []
       if ('id' in fields && 'slug' in fields && 'creator' in fields) {
-        rows = [ownerEvent, { id: 'unknown-event', slug: 'legacy', creator: null }]
-      } else if ('event_id' in fields && 'condition_id' in fields && 'creator' in fields) {
+        const query = new PgDialect().sqlToQuery(fields.reference as SQL)
+        expect(query.sql).toContain('lower(c.creator) = lower("events"."creator")')
+        expect(query.sql).toContain('m.is_active AND NOT m.is_resolved')
+        expect(query.sql).toContain('LIMIT 1')
+        expect(Object.keys(fields)).not.toContain('metadata')
         rows = [
-          {
-            event_id: ownerEvent.id,
-            condition_id: 'foreign-condition',
-            creator: foreignCreator,
-            metadata: JSON.stringify({ event: { icon: foreignAsset } }),
-            updated_at: new Date('2026-08-03'),
-          },
-          {
-            event_id: ownerEvent.id,
-            condition_id: 'owner-condition',
-            creator: creator.toUpperCase(),
-            metadata: JSON.stringify({ event: { icon: ownerAsset } }),
-            updated_at: new Date('2026-08-02'),
-          },
-          {
-            event_id: 'unknown-event',
-            condition_id: 'unknown-condition',
-            creator,
-            metadata: JSON.stringify({ event: { icon: foreignAsset } }),
-            updated_at: new Date('2026-08-04'),
-          },
+          { ...ownerEvent, reference: ownerAsset, attempts: 0, queuedReference: null },
+          { id: 'unknown-event', slug: 'legacy', creator: null, reference: foreignAsset, attempts: 0 },
         ]
+      } else if ('condition_id' in fields && 'reference' in fields) {
+        expect(Object.keys(fields)).not.toContain('metadata')
+        rows = [{ condition_id: 'invalid-asset', event_id: 'owned-event', attempts: 0, reference: 'invalid-url' }]
       }
       function where() {
         return Object.assign(Promise.resolve(rows), {
           limit: async () => rows,
-          orderBy: () => ({ limit: async () => rows }),
+          orderBy: (...args: unknown[]) => {
+            expect(args).toHaveLength(2)
+            return { limit: async () => rows }
+          },
         })
       }
-      return { from: () => ({ where, innerJoin: () => ({ where }) }) }
+      return { from: () => ({ where }) }
     })
     mocks.update.mockImplementation(() => makeUpdateChain([{ id: 'sync-row' }], (payload) => updates.push(payload)))
     const { GET } = await import('@/app/api/sync/events/route')
@@ -936,8 +925,29 @@ describe('sync events route', () => {
       `https://storage.example/storage/v1/object/public/kuest-assets/icons/source/${ownerAsset}.png`,
       expect.objectContaining({ method: 'HEAD' }),
     )
-    expect(updates).toContainEqual({ icon_url: `icons/source/${ownerAsset}.png` })
-    expect(updates).not.toContainEqual({ icon_url: `icons/source/${foreignAsset}.png` })
+    expect(updates).toContainEqual({
+      icon_url: `icons/source/${ownerAsset}.png`,
+      icon_repair_at: null,
+      icon_repair_attempts: 0,
+      icon_repair_reference: ownerAsset,
+    })
+    expect(updates).not.toContainEqual(expect.objectContaining({ icon_url: `icons/source/${foreignAsset}.png` }))
+    expect(updates).toContainEqual({ icon_repair_at: null, icon_repair_attempts: 1 })
+  })
+
+  it('limits retries, backs off temporary failures and parks permanently invalid references', async () => {
+    const { nextImageRepairState } = await import('@/app/api/sync/events/route')
+    const now = Date.parse('2026-12-29T00:00:00Z')
+    expect(nextImageRepairState(0, false, now)).toEqual({ icon_repair_attempts: 1, icon_repair_at: null })
+    expect(nextImageRepairState(0, true, now)).toEqual({
+      icon_repair_attempts: 1,
+      icon_repair_at: new Date(now + 5 * 60_000),
+    })
+    expect(nextImageRepairState(3, true, now)).toEqual({
+      icon_repair_attempts: 4,
+      icon_repair_at: new Date(now + 720 * 60_000),
+    })
+    expect(nextImageRepairState(5, true, now)).toEqual({ icon_repair_attempts: 6, icon_repair_at: null })
   })
 
   it('uses only the saved cursor after the initial sync', async () => {
