@@ -1757,6 +1757,7 @@ async function selectSportsFeedEventIds({
   }
 
   const cappedLimit = normalizeSportsFeedEventLimit(limit)
+  const nowIso = now.toISOString()
   const sportsStartTime = sql<Date | null>`COALESCE(${event_sports.sports_start_time}, ${events.start_date})`
   const sportsReferenceEndTime = sql<Date | null>`
     CASE
@@ -1769,13 +1770,13 @@ async function selectSportsFeedEventIds({
     ${event_sports.sports_live} IS TRUE
     OR (
       ${sportsStartTime} IS NOT NULL
-      AND ${sportsStartTime} <= ${now}
-      AND ${now} <= ${sportsReferenceEndTime} + INTERVAL '2 hours'
+      AND ${sportsStartTime} <= ${nowIso}::timestamptz
+      AND ${nowIso}::timestamptz <= ${sportsReferenceEndTime} + INTERVAL '2 hours'
     )
   `
   const sportsFutureCondition = sql`
     ${sportsStartTime} IS NOT NULL
-    AND ${sportsStartTime} > ${now}
+    AND ${sportsStartTime} > ${nowIso}::timestamptz
   `
   const sportsFeedCondition =
     mode === 'soon' ? sportsFutureCondition : or(sportsLiveWindowCondition, sportsFutureCondition)

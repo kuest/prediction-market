@@ -1,5 +1,7 @@
+import type { SQL } from 'drizzle-orm'
+
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
-import { PgDialect } from 'drizzle-orm/pg-core'
+import { PgDialect, QueryBuilder } from 'drizzle-orm/pg-core'
 import { createHash } from 'node:crypto'
 
 import { event_live_chart_configs, markets } from '@/lib/db/schema/events/tables'
@@ -467,6 +469,47 @@ describe('event repository first-load queries', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it.each(['soon', 'liveAndSoon'] as const)('binds ISO timestamps in the %s sports feed SQL', async (mode) => {
+    const conditions: SQL[] = []
+    const order: SQL[] = []
+    const feedQuery = {
+      from() {
+        return this
+      },
+      innerJoin() {
+        return this
+      },
+      where(condition: SQL) {
+        conditions.push(condition)
+        return this
+      },
+      orderBy(...clauses: SQL[]) {
+        order.push(...clauses)
+        return this
+      },
+      limit() {
+        return Promise.resolve([])
+      },
+    }
+    mocks.select.mockImplementation((columns?: Record<string, unknown>) =>
+      columns?.id ? feedQuery : new QueryBuilder().select(),
+    )
+
+    expect(await EventRepository.listSportsFeedEvents({ mode, sportsVertical: 'esports' })).toEqual({
+      data: [],
+      error: null,
+    })
+    const queries = [...conditions, ...order].map((clause) => new PgDialect().sqlToQuery(clause))
+    const timestampParams = queries
+      .flatMap((query) => query.params)
+      .filter((value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value))
+    expect(timestampParams).toHaveLength(mode === 'soon' ? 1 : 5)
+    expect(new Set(timestampParams).size).toBe(1)
+    expect(queries.flatMap((query) => query.params).some((value) => value instanceof Date)).toBe(false)
+    expect(queries.map((query) => query.sql).join(' ')).toContain('::timestamptz')
+    expect(mocks.select.mock.calls.filter(([columns]) => columns?.id)).toHaveLength(1)
   })
 
   it('preserves candidate cards when optional live-chart config fails', async () => {
