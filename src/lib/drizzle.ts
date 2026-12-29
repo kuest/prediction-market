@@ -43,9 +43,7 @@ function createDb(): DrizzleDb {
     throw new Error(MISSING_DATABASE_ERROR)
   }
 
-  const client =
-    globalForDb.client ??
-    new SQL(url, resolveDatabasePoolOptions(process.env, url))
+  const client = globalForDb.client ?? new SQL(url, resolveDatabasePoolOptions(process.env, url))
   globalForDb.client = client
 
   const database =

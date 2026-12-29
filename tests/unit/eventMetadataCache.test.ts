@@ -91,8 +91,13 @@ describe('cached metadata and chart diagnostics', () => {
 
   it('tags localized titles including fallback text and invalidates only translations actually written', async () => {
     mocks.select.mockReturnValueOnce(queryResult([]))
-    expect(await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).toEqual({ data: null, error: null })
-    expect(mocks.cacheTag.mock.calls).toEqual([[cacheTags.event(event.slug), cacheTags.eventTranslation(event.id, 'pt')]])
+    expect(await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).toEqual({
+      data: null,
+      error: null,
+    })
+    expect(mocks.cacheTag.mock.calls).toEqual([
+      [cacheTags.event(event.slug), cacheTags.eventTranslation(event.id, 'pt')],
+    ])
     expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
     invalidateEventTranslations([])
     expect(mocks.revalidateTag).not.toHaveBeenCalled()
@@ -101,7 +106,9 @@ describe('cached metadata and chart diagnostics', () => {
     mocks.select.mockReturnValueOnce(
       queryResult([{ event_id: event.id, title: 'Bitcoin sobe ou desce', source_hash: 'hash' }]),
     )
-    expect((await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).data).toBe('Bitcoin sobe ou desce')
+    expect((await EventRepository.getLocalizedEventTitleById(event.id, event.slug, 'pt', true)).data).toBe(
+      'Bitcoin sobe ou desce',
+    )
   })
 
   it('logs Bun and SQLSTATE codes without leaking database messages or parameters', async () => {

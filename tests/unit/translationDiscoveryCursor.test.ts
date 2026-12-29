@@ -50,12 +50,10 @@ function sourceHash(title: string) {
 
 describe('translation discovery cursors', () => {
   beforeEach(() => {
-    mocks.getSettings
-      .mockReset()
-      .mockResolvedValue({
-        data: { i18n: { enabled_locales: { value: JSON.stringify(['en', 'de']), updated_at: '' } } },
-        error: null,
-      })
+    mocks.getSettings.mockReset().mockResolvedValue({
+      data: { i18n: { enabled_locales: { value: JSON.stringify(['en', 'de']), updated_at: '' } } },
+      error: null,
+    })
     existingJobsPending = false
     sources = [...baselineSources]
     markers.clear()

@@ -480,7 +480,6 @@ export function buildMergeableMarkets(positions: PublicPosition[]): MergeableMar
 interface MarketMetadataSummary {
   outcomeMap: Record<number, string>
   isNegRisk: boolean
-  eventEnableNegRisk: boolean
 }
 
 export interface ConditionAvailability {
@@ -505,7 +504,6 @@ export async function fetchMarketMetadataSummary(
     typeof market.condition_id !== 'string' ||
     market.condition_id.toLowerCase() !== conditionId.toLowerCase() ||
     typeof market.neg_risk !== 'boolean' ||
-    typeof market.event_enable_neg_risk !== 'boolean' ||
     !Array.isArray(market.outcomes)
   ) {
     throw new Error('Invalid market metadata')
@@ -527,7 +525,7 @@ export async function fetchMarketMetadataSummary(
     outcomeMap[index] = tokenId
   }
 
-  return { outcomeMap, isNegRisk: market.neg_risk, eventEnableNegRisk: market.event_enable_neg_risk }
+  return { outcomeMap, isNegRisk: market.neg_risk }
 }
 
 export function resolvePositionSellMetadata(position: PublicPosition, metadata: MarketMetadataSummary) {

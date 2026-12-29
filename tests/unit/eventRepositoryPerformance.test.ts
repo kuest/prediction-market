@@ -409,11 +409,13 @@ describe('event repository first-load queries', () => {
     const onError = mock()
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      mocks.select.mockImplementationOnce(() => {
-        throw error
-      }).mockImplementationOnce(() => {
-        throw error
-      })
+      mocks.select
+        .mockImplementationOnce(() => {
+          throw error
+        })
+        .mockImplementationOnce(() => {
+          throw error
+        })
       const degraded = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
       expect(degraded.error).toBeNull()
       expect(degraded.data).toMatchObject({ slug: source.slug, has_live_chart: false })
@@ -447,9 +449,11 @@ describe('event repository first-load queries', () => {
       ],
     }
     mocks.findFirst.mockResolvedValue(source)
-    mocks.select.mockImplementationOnce(() => {
-      throw new Error('Chart query temporarily unavailable')
-    }).mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m' }])))
+    mocks.select
+      .mockImplementationOnce(() => {
+        throw new Error('Chart query temporarily unavailable')
+      })
+      .mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m' }])))
     const onError = mock()
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {

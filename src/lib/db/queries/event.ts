@@ -4399,9 +4399,7 @@ export const EventRepository = {
           ? undefined
           : Array.from(
               new Set(
-                (Array.isArray(conditionId) ? conditionId : [conditionId])
-                  .map((id) => id.trim())
-                  .filter(Boolean),
+                (Array.isArray(conditionId) ? conditionId : [conditionId]).map((id) => id.trim()).filter(Boolean),
               ),
             )
       const eventResult = (await db.query.events.findFirst({
@@ -4414,10 +4412,14 @@ export const EventRepository = {
           markets: {
             ...(conditionIds !== undefined && {
               where: {
-                RAW: (table) => or(
-                  inArray(table.condition_id, conditionIds),
-                  inArray(sql<string>`LOWER(${table.condition_id})`, Array.from(new Set(conditionIds.map((id) => id.toLowerCase())))),
-                )!,
+                RAW: (table) =>
+                  or(
+                    inArray(table.condition_id, conditionIds),
+                    inArray(
+                      sql<string>`LOWER(${table.condition_id})`,
+                      Array.from(new Set(conditionIds.map((id) => id.toLowerCase()))),
+                    ),
+                  )!,
               },
             }),
             columns: {
