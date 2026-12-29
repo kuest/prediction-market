@@ -137,6 +137,19 @@ describe('event repository first-load queries', () => {
     expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('tag_slugs')
   })
 
+  it.each([
+    ['["up-or-down","crypto","bitcoin","15m"]', ['up-or-down', 'crypto', 'bitcoin', '15m']],
+    ['[]', []],
+  ])('decodes the route tag JSON text without an extra query (%s)', async (tagSlugs, expected) => {
+    mocks.select.mockReturnValueOnce(
+      queryResult(Promise.resolve([{ id: 'btc', slug: 'bitcoin-round', title: 'Bitcoin', tag_slugs: tagSlugs }])),
+    )
+    const result = await EventRepository.getEventRouteBySlug('bitcoin-round', 'alias')
+    expect(result.error).toBeNull()
+    expect(result.data?.tags).toEqual((expected as string[]).map((slug) => ({ slug })))
+    expect(mocks.select).toHaveBeenCalledTimes(1)
+  })
+
   it('tags matching grouped sports market owners and retries absent market validation', async () => {
     const slug = 'match-event'
     const event = { slug, market_event_slug: 'match-auxiliary', status: 'resolved' }
