@@ -12,11 +12,13 @@ void mock.module('next/cache', () => ({
   io: mocks.io,
 }))
 
-const { deferPublicShellPrerenderIfNeeded } = await import('@/lib/public-shell-rendering?bun-test')
+const { deferPublicShellPrerenderIfNeeded, shouldPrerenderPublicShell } =
+  await import('@/lib/public-shell-rendering?bun-test')
 
 beforeEach(() => {
   mocks.io.mockClear()
   stubEnv('BUILD_PRERENDER_PUBLIC_SHELL', '')
+  stubEnv('KUEST_ARTIFACT_PRERENDER_PUBLIC_SHELL', '')
 })
 
 afterEach(() => {
@@ -115,6 +117,26 @@ describe('public shell env detection', () => {
 
     await deferPublicShellPrerenderIfNeeded()
 
+    expect(mocks.io).toHaveBeenCalledOnce()
+  })
+
+  it('resumes the prerendered document with the build artifact mode even at runtime', async () => {
+    stubEnv('KUEST_ARTIFACT_PRERENDER_PUBLIC_SHELL', 'true')
+    stubEnv('NEXT_PHASE', 'phase-production-server')
+    stubEnv('BUILD_PRERENDER_PUBLIC_SHELL', 'false')
+
+    expect(shouldPrerenderPublicShell()).toBe(true)
+    await deferPublicShellPrerenderIfNeeded()
+    expect(mocks.io).not.toHaveBeenCalled()
+  })
+
+  it('keeps runtime-only documents deferred even if build env becomes available later', async () => {
+    stubEnv('KUEST_ARTIFACT_PRERENDER_PUBLIC_SHELL', 'false')
+    stubEnv('NEXT_PHASE', 'phase-production-server')
+    stubEnv('BUILD_PRERENDER_PUBLIC_SHELL', 'true')
+
+    expect(shouldPrerenderPublicShell()).toBe(false)
+    await deferPublicShellPrerenderIfNeeded()
     expect(mocks.io).toHaveBeenCalledOnce()
   })
 

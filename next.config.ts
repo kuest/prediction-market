@@ -6,6 +6,7 @@ import createNextIntlPlugin from 'next-intl/plugin'
 
 import { resolveCommitSha } from '@/lib/git'
 import { getOptimizedImageRemotePatterns } from '@/lib/image/image-optimization'
+import { resolvePublicShellPrerenderMode } from '@/lib/public-shell-env'
 
 const optimizedImageRemotePatterns = getOptimizedImageRemotePatterns(process.env)
 const commitSha = resolveCommitSha()
@@ -116,6 +117,12 @@ const config: NextConfig = {
   },
   env: {
     COMMIT_SHA: commitSha,
+    KUEST_ARTIFACT_PRERENDER_PUBLIC_SHELL: String(
+      resolvePublicShellPrerenderMode({
+        ...process.env,
+        NEXT_PHASE: process.env.NODE_ENV === 'production' ? 'phase-production-build' : undefined,
+      }),
+    ),
   },
 }
 
