@@ -4235,12 +4235,27 @@ export const EventRepository = {
                     sql<
                       string | null
                     >`CASE WHEN ${table.is_resolved} AND ${table.metadata} IS JSON OBJECT AND pg_input_is_valid(${table.metadata}, 'jsonb') THEN (
-                      ${table.metadata}::jsonb - 'outcomes'
-                      - CASE WHEN COALESCE((${table.metadata}::jsonb -> 'event') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
-                        THEN ARRAY[]::text[] ELSE ARRAY['event'] END
-                      - CASE WHEN COALESCE((${table.metadata}::jsonb #> '{sports,market}') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
-                        OR COALESCE((${table.metadata}::jsonb #> '{sports,event}') ?| ARRAY['acceptingOrders','accepting_orders','archived'], false)
-                        THEN ARRAY[]::text[] ELSE ARRAY['sports'] END
+                      SELECT metadata - ARRAY['outcomes','event','sports']
+                        || jsonb_build_object(
+                          'event', jsonb_strip_nulls(jsonb_build_object(
+                            'acceptingOrders', metadata #> '{event,acceptingOrders}',
+                            'accepting_orders', metadata #> '{event,accepting_orders}',
+                            'archived', metadata #> '{event,archived}'
+                          )),
+                          'sports', jsonb_build_object(
+                            'market', jsonb_strip_nulls(jsonb_build_object(
+                              'acceptingOrders', metadata #> '{sports,market,acceptingOrders}',
+                              'accepting_orders', metadata #> '{sports,market,accepting_orders}',
+                              'archived', metadata #> '{sports,market,archived}'
+                            )),
+                            'event', jsonb_strip_nulls(jsonb_build_object(
+                              'acceptingOrders', metadata #> '{sports,event,acceptingOrders}',
+                              'accepting_orders', metadata #> '{sports,event,accepting_orders}',
+                              'archived', metadata #> '{sports,event,archived}'
+                            ))
+                          )
+                        )
+                      FROM (VALUES (${table.metadata}::jsonb)) AS projected(metadata)
                     )::text ELSE ${table.metadata} END`,
                 },
               }),
@@ -4265,12 +4280,13 @@ export const EventRepository = {
       }
 
       let eventResult: DrizzleEventResult
+      const projectMetadata = scope === 'page' && supportsPageMetadataProjection
       try {
-        eventResult = (await loadEvent(scope === 'page' && supportsPageMetadataProjection)) as DrizzleEventResult
+        eventResult = (await loadEvent(projectMetadata)) as DrizzleEventResult
       } catch (error) {
         const cause = error instanceof Error ? error.cause : undefined
         const sqlState = cause && typeof cause === 'object' && 'errno' in cause ? cause.errno : null
-        if (scope !== 'page' || !supportsPageMetadataProjection || (sqlState !== '42601' && sqlState !== '42883')) {
+        if (!projectMetadata || (sqlState !== '42601' && sqlState !== '42883')) {
           throw error
         }
         eventResult = (await loadEvent(false)) as DrizzleEventResult

@@ -283,10 +283,10 @@ describe('event repository first-load queries', () => {
     const projection = new PgDialect().sqlToQuery(
       mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata(markets),
     )
-    expect(projection.sql).toContain("-> 'event'")
-    expect(projection.sql).toContain("#> '{sports,market}'")
-    expect(projection.sql).toContain("#> '{sports,event}'")
-    expect(projection.sql).toContain("ARRAY['acceptingOrders','accepting_orders','archived']")
+    expect(projection.sql).toContain("#> '{event,acceptingOrders}'")
+    expect(projection.sql).toContain("#> '{sports,market,acceptingOrders}'")
+    expect(projection.sql).toContain("#> '{sports,event,archived}'")
+    expect(projection.sql).toContain("ARRAY['outcomes','event','sports']")
 
     expect(mocks.select).toHaveBeenCalledTimes(2)
     expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('additional_context_source_hash')
@@ -324,17 +324,26 @@ describe('event repository first-load queries', () => {
       eventTags: [],
       markets: [],
     }
+    const firstFailure = Promise.withResolvers<never>()
+    const secondFailure = Promise.withResolvers<never>()
     mocks.findFirst
-      .mockRejectedValueOnce(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
-      .mockResolvedValueOnce(source)
-    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
-    expect(mocks.findFirst).toHaveBeenCalledTimes(2)
+      .mockReturnValueOnce(firstFailure.promise)
+      .mockReturnValueOnce(secondFailure.promise)
+      .mockResolvedValue(source)
+    const first = EventRepository.getEventBySlug(source.slug, '', 'en', 'page')
+    const second = EventRepository.getEventBySlug(source.slug, '', 'en', 'page')
+    firstFailure.reject(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
+    expect((await first).error).toBeNull()
+    secondFailure.reject(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
+    expect((await second).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(4)
     expect(mocks.findFirst.mock.calls[0]?.[0].with.markets).toHaveProperty('extras')
-    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('extras')
-    mocks.findFirst.mockResolvedValueOnce(source)
-    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
-    expect(mocks.findFirst).toHaveBeenCalledTimes(3)
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).toHaveProperty('extras')
     expect(mocks.findFirst.mock.calls[2]?.[0].with.markets).not.toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[3]?.[0].with.markets).not.toHaveProperty('extras')
+    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(5)
+    expect(mocks.findFirst.mock.calls[4]?.[0].with.markets).not.toHaveProperty('extras')
   })
 
   it('does not read global chart configuration for events without a single configured series', async () => {
