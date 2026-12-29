@@ -798,6 +798,7 @@ async function invalidateEventCaches(eventIds: string[], options: { includeList?
   if (listTagInvalidated) {
     revalidateTag(cacheTags.eventsList, { expire: 0 })
     revalidateTag(cacheTags.homeFeaturedEvents, { expire: 0 })
+    revalidateTag(cacheTags.mainTagCounts, { expire: 0 })
   }
 
   if (uniqueEventIds.length === 0) {

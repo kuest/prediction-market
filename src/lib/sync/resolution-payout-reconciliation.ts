@@ -8,6 +8,7 @@ import {
 
 const JOB_TYPE = 'resolution_payout_reconciliation'
 const BATCH_SIZE = 20
+const MAX_PAYOUT_ATTEMPTS = 30
 const FINALIZATION_JOB_TYPE = 'resolution_event_finalization'
 const FINALIZATION_KEY = 'resolution-page'
 
@@ -15,6 +16,7 @@ interface PayoutJob {
   id: string
   dedupe_key: string
   attempts: number
+  max_attempts: number
   payload: { eventIds?: string[] }
 }
 
@@ -43,8 +45,8 @@ const noJob = sql`NOT EXISTS (
 
 async function enqueueMissingPayouts() {
   await db.execute(sql`
-    INSERT INTO public.jobs (job_type, dedupe_key, payload)
-    SELECT ${JOB_TYPE}, candidates.id, jsonb_build_object('eventIds', jsonb_build_array(candidates.event_id))
+    INSERT INTO public.jobs (job_type, dedupe_key, payload, max_attempts)
+    SELECT ${JOB_TYPE}, candidates.id, jsonb_build_object('eventIds', jsonb_build_array(candidates.event_id)), ${MAX_PAYOUT_ATTEMPTS}
     FROM (
       (
         SELECT c.id, m.event_id FROM public.conditions c
@@ -81,15 +83,20 @@ async function finishJob(job: PayoutJob) {
   `)
 }
 
-async function retryJob(job: PayoutJob, message: string) {
-  const attempts = Math.min(job.attempts + 1, 30)
+async function retryJob(job: PayoutJob, message: string, eventIds: Set<string>) {
+  const attempts = job.attempts + 1
+  const exhausted = attempts >= job.max_attempts
+  if (exhausted && eventIds.size > 0) {
+    await stageResolutionFinalization([...eventIds])
+  }
   const delayMinutes = Math.min(10 * 2 ** Math.min(attempts - 1, 6), 360)
   await db.execute(sql`
     UPDATE public.jobs
     SET attempts = ${attempts}, available_at = now() + ${delayMinutes} * interval '1 minute',
-        last_error = ${message.slice(0, 500)}
+        last_error = ${message.slice(0, 500)}, status = ${exhausted ? 'failed' : 'pending'}, updated_at = now()
     WHERE id = ${job.id} AND job_type = ${JOB_TYPE}
   `)
+  return exhausted
 }
 
 async function rememberJobEvent(job: PayoutJob, eventIds: Set<string>, eventId: string) {
@@ -150,7 +157,7 @@ export async function reconcilePendingResolutionPayouts(
   // The resolution cron's existing sync lock also serializes this bounded queue.
   await enqueueMissingPayouts()
   const jobs = (await db.execute(sql`
-    SELECT id, dedupe_key, attempts, payload FROM public.jobs
+    SELECT id, dedupe_key, attempts, max_attempts, payload FROM public.jobs
     WHERE job_type = ${JOB_TYPE} AND status = 'pending' AND available_at <= now()
     ORDER BY available_at, id LIMIT ${BATCH_SIZE}
   `)) as PayoutJob[]
@@ -160,9 +167,9 @@ export async function reconcilePendingResolutionPayouts(
       break
     }
 
+    const eventIds = new Set(job.payload.eventIds ?? [])
     try {
       const target = await loadPayoutTarget(job.dedupe_key)
-      const eventIds = new Set(job.payload.eventIds ?? [])
       if (target) {
         await rememberJobEvent(job, eventIds, target.event_id)
       }
@@ -176,7 +183,11 @@ export async function reconcilePendingResolutionPayouts(
         }
         const refreshed = await loadPayoutTarget(job.dedupe_key)
         if (!refreshed || refreshed.pending) {
-          await retryJob(job, 'Payout state is not complete yet')
+          const message = 'Payout state is not complete yet'
+          if (await retryJob(job, message, eventIds)) {
+            errors.push({ questionId: job.dedupe_key, error: message })
+            break
+          }
           continue
         }
         await rememberJobEvent(job, eventIds, refreshed.event_id)
@@ -191,7 +202,9 @@ export async function reconcilePendingResolutionPayouts(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       errors.push({ questionId: job.dedupe_key, error: message })
-      await retryJob(job, message)
+      if (await retryJob(job, message, eventIds)) {
+        break
+      }
     }
   }
 }

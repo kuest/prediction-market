@@ -792,6 +792,7 @@ describe('sync events route', () => {
     if (moved) {
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.event('old-event'), { expire: 0 })
       expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.eventsList, { expire: 0 })
+      expect(mocks.revalidateTag).toHaveBeenCalledWith(cacheTags.mainTagCounts, { expire: 0 })
     }
     if (seriesFailure) {
       expect(updates).toContainEqual(expect.objectContaining({ series_slug: 'new-series' }))

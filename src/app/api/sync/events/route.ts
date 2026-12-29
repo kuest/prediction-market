@@ -1505,6 +1505,7 @@ async function processEvent(
     if (seriesSlugChanged) {
       updatePayload.series_slug = eventSeriesSlug ?? null
       eventChanged = true
+      listAffectingChange = true
     }
     if ((existingEvent.series_id ?? null) !== (eventSeriesId ?? null)) {
       updatePayload.series_id = eventSeriesId ?? null
@@ -1513,6 +1514,7 @@ async function processEvent(
     if ((existingEvent.series_recurrence ?? null) !== (eventSeriesRecurrence ?? null)) {
       updatePayload.series_recurrence = eventSeriesRecurrence ?? null
       eventChanged = true
+      listAffectingChange = true
     }
     if (hasAdditionalContextField && (existingEvent.additional_context ?? null) !== (additionalContext ?? null)) {
       updatePayload.additional_context = additionalContext ?? null
@@ -2400,6 +2402,7 @@ async function invalidateEventCaches(
   if (listTagInvalidated) {
     revalidateTag(cacheTags.eventsList, { expire: 0 })
     revalidateTag(cacheTags.homeFeaturedEvents, { expire: 0 })
+    revalidateTag(cacheTags.mainTagCounts, { expire: 0 })
   }
 
   if (uniqueEventIds.length === 0) {

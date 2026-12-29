@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 import { getTableName } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 
+import { cacheTags } from '@/lib/cache-tags'
+
 import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
@@ -277,6 +279,7 @@ describe('sync resolution route', () => {
     expect(resumed.status).toBe(200)
     expect(sync.operations.indexOf('event:event-slug')).toBeLessThan(sync.operations.indexOf('fetch'))
     expect(sync.operations.lastIndexOf('event:event-slug')).toBeLessThan(sync.operations.indexOf('cursor'))
+    expect(sync.operations).toContain(cacheTags.mainTagCounts)
     expect(sync.marker).toBeNull()
     expect(sync.cursor).toMatchObject({ cursor_id: resolution.id })
   })
@@ -343,10 +346,21 @@ describe('durable resolution payout reconciliation', () => {
       resolution_price: '1.0000000000',
       pending: true,
     }
-    let job: { id: string; dedupe_key: string; attempts: number; payload: { eventIds: string[] } } | undefined = {
+    let job:
+      | {
+          id: string
+          dedupe_key: string
+          attempts: number
+          max_attempts: number
+          status: string
+          payload: { eventIds: string[] }
+        }
+      | undefined = {
       id: 'job-id',
       dedupe_key: conditionId,
       attempts: 0,
+      max_attempts: 30,
+      status: 'pending',
       payload: { eventIds: ['old-event'] },
     }
     const operations: string[] = []
@@ -357,10 +371,14 @@ describe('durable resolution payout reconciliation', () => {
     mocks.execute.mockImplementation((statement) => {
       const query = new PgDialect().sqlToQuery(statement)
       if (query.sql.includes('INSERT INTO public.jobs')) {
+        if (query.sql.includes('RETURNING id')) {
+          operations.push('stage-finalization')
+          return Promise.resolve([{ id: 'finalization-id' }])
+        }
         operations.push('enqueue')
       }
       if (query.sql.includes('SELECT id, dedupe_key')) {
-        return Promise.resolve(job ? [job] : [])
+        return Promise.resolve(job?.status === 'pending' ? [job] : [])
       }
       if (query.sql.includes('SELECT m.event_id')) {
         return Promise.resolve(target ? [target] : [])
@@ -376,6 +394,7 @@ describe('durable resolution payout reconciliation', () => {
         retryDelay = Number(query.params[1])
         if (job) {
           job.attempts = Number(query.params[0])
+          job.status = String(query.params[3])
         }
       }
       if (query.sql.includes('DELETE FROM public.jobs')) {
@@ -410,6 +429,11 @@ describe('durable resolution payout reconciliation', () => {
       },
       get retryDelay() {
         return retryDelay
+      },
+      set maxAttempts(value: number) {
+        if (job) {
+          job.max_attempts = value
+        }
       },
       set price(value: string | null) {
         if (target) {
@@ -457,6 +481,41 @@ describe('durable resolution payout reconciliation', () => {
     expect(sync.job?.attempts).toBe(10)
     expect(sync.retryDelay).toBe(360)
     expect(sync.finalizeEvent).not.toHaveBeenCalled()
+  })
+
+  it('parks unrecoverable payouts after their stored retry budget', async () => {
+    const sync = setup()
+    sync.price = null
+    sync.maxAttempts = 2
+    mocks.syncPayouts.mockResolvedValue(false)
+    await sync.run()
+    expect(sync.job?.status).toBe('pending')
+    await sync.run()
+    expect(sync.job?.attempts).toBe(2)
+    expect(sync.job?.status).toBe('failed')
+    expect(sync.errors).toEqual([{ questionId: conditionId, error: 'Payout state is not complete yet' }])
+    await sync.run()
+    expect(mocks.syncPayouts).toHaveBeenCalledTimes(2)
+  })
+
+  it('stages finalization when the last payout attempt may have partially committed', async () => {
+    const sync = setup()
+    sync.maxAttempts = 1
+    mocks.updatePayouts.mockRejectedValueOnce(new Error('payout write interrupted'))
+    await sync.run()
+    expect(sync.job?.status).toBe('failed')
+    expect(sync.operations).toContain('stage-finalization')
+    expect(sync.operations.indexOf('stage-finalization')).toBeLessThan(sync.operations.indexOf('retry'))
+  })
+
+  it('preserves durable event finalization even when the retry budget expires', async () => {
+    const sync = setup()
+    sync.maxAttempts = 1
+    sync.finalizeEvent.mockRejectedValueOnce(new Error('cache failure'))
+    await sync.run()
+    expect(sync.job?.status).toBe('failed')
+    expect(sync.operations).toContain('stage-finalization')
+    expect(sync.operations.indexOf('stage-finalization')).toBeLessThan(sync.operations.indexOf('retry'))
   })
 
   it('finalizes the recorded event even if its payout target is removed', async () => {
