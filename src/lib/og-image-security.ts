@@ -51,6 +51,15 @@ interface RenderableImagePayload {
   contentType: string
 }
 
+const SYNC_IMAGE_CONTENT_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'application/octet-stream',
+  '',
+])
+
 type WebpRenderableContentType = 'image/jpeg' | 'image/png'
 
 let sharpModulePromise: Promise<typeof import('sharp')> | null = null
@@ -208,7 +217,7 @@ function isPublicIpv6Address(address: string) {
     return isPublicIpv4Address(ipv4Address)
   }
 
-  if (parsed <= 0xffffffffn) {
+  if (!isIpv6InRange(parsed, '2000::', 3)) {
     return false
   }
 
@@ -342,7 +351,7 @@ function readIncomingMessageWithLimit(response: IncomingMessage, maxBytes: numbe
   const contentLengthHeader = getHeaderValue(response.headers['content-length'])
   const contentLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : Number.NaN
   if (Number.isFinite(contentLength) && (contentLength < 0 || contentLength > maxBytes)) {
-    response.resume()
+    response.destroy()
     return Promise.resolve(null)
   }
 
@@ -400,7 +409,13 @@ function readIncomingMessageWithLimit(response: IncomingMessage, maxBytes: numbe
   })
 }
 
-function requestImage(url: URL, address: string, timeoutMs: number, maxBytes: number) {
+function requestImage(
+  url: URL,
+  address: string,
+  timeoutMs: number,
+  maxBytes: number,
+  allowedContentTypes = IMAGE_DATA_URI_CONTENT_TYPES,
+) {
   const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80
 
   return new Promise<ImageResponsePayload>((resolve, reject) => {
@@ -449,10 +464,10 @@ function requestImage(url: URL, address: string, timeoutMs: number, maxBytes: nu
         isRedirectStatus(statusCode) ||
         statusCode < 200 ||
         statusCode >= 300 ||
-        !IMAGE_DATA_URI_CONTENT_TYPES.has(contentType)
+        !allowedContentTypes.has(contentType)
       ) {
-        response.resume()
         settleWithPayload({ body: null, contentType, location, statusCode })
+        response.destroy()
         return
       }
 
@@ -481,6 +496,68 @@ function requestImage(url: URL, address: string, timeoutMs: number, maxBytes: nu
     request.on('error', fail)
     request.end()
   })
+}
+
+export async function resolveSyncImageMeta(contentType: string, bytes: Uint8Array) {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const format = buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    ? 'png'
+    : buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
+      ? 'jpeg'
+      : buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
+        ? 'webp'
+        : null
+  if (!format) {
+    return null
+  }
+  const inferred = `image/${format}`
+  const normalized = contentType === 'image/jpg' ? 'image/jpeg' : contentType
+  if (normalized && normalized !== 'application/octet-stream' && normalized !== inferred) {
+    return null
+  }
+  try {
+    const sharp = await loadSharp()
+    const image = sharp(buffer, { limitInputPixels: 16_777_216, failOn: 'warning' })
+    const metadata = await image.metadata()
+    if (metadata.format !== format || metadata.width > 8192 || metadata.height > 8192) {
+      return null
+    }
+    await image.resize(1, 1).toBuffer()
+    return { extension: format === 'jpeg' ? 'jpg' : format, contentType: inferred }
+  } catch {
+    return null
+  }
+}
+
+export async function fetchSafeSyncImageResponse(rawUrl: string, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs
+  let currentUrl = normalizeOutboundImageUrl(rawUrl)
+  for (let redirects = 0; currentUrl && redirects <= 5; redirects++) {
+    const url = new URL(currentUrl)
+    if (url.port || Date.now() >= deadline) {
+      return null
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const resolved = await Promise.race([
+      resolvePublicAddress(url),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Image DNS resolution timed out.')),
+          Math.max(1, deadline - Date.now()),
+        )
+      }),
+    ]).finally(() => clearTimeout(timer))
+    const remaining = deadline - Date.now()
+    if (!resolved || remaining <= 0) {
+      return null
+    }
+    const response = await requestImage(url, resolved.address, remaining, 10 * 1024 * 1024, SYNC_IMAGE_CONTENT_TYPES)
+    if (!isRedirectStatus(response.statusCode)) {
+      return response
+    }
+    currentUrl = response.location ? normalizeOutboundImageUrl(new URL(response.location, url).toString()) : ''
+  }
+  return null
 }
 
 async function fetchValidatedImageDataUrl(

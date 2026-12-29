@@ -27,6 +27,7 @@ import { loadAutoDeployNewEventsEnabled } from '@/lib/event-sync-settings'
 import { setEventHiddenFromNew } from '@/lib/event-visibility'
 import { ASSET_ID, resolveRemoteAssetReference } from '@/lib/image/asset-reference'
 import { resolveMarketClarificationsUpdate } from '@/lib/market-clarifications'
+import { fetchSafeSyncImageResponse, resolveSyncImageMeta } from '@/lib/og-image-security'
 import { resolvePublicRuntimeEnv } from '@/lib/public-runtime-config.shared'
 import { syncMissingOnChainResolvedPayouts } from '@/lib/resolution-payout-sync'
 import { slugifyText } from '@/lib/slug'
@@ -3033,81 +3034,11 @@ async function processNormalizedTags(eventId: string, normalizedTagBySlug: Map<s
     return changed
   }
 }
-function resolveImageMeta(contentType: string | null, bytes: Uint8Array | null) {
-  const normalized = (contentType ?? '').split(';')[0]?.trim().toLowerCase()
-
-  if (normalized === 'image/png') {
-    return { extension: 'png', contentType: 'image/png' }
-  }
-  if (normalized === 'image/jpeg' || normalized === 'image/jpg') {
-    return { extension: 'jpg', contentType: 'image/jpeg' }
-  }
-  if (normalized === 'image/webp') {
-    return { extension: 'webp', contentType: 'image/webp' }
-  }
-
-  if (bytes) {
-    if (
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47 &&
-      bytes[4] === 0x0d &&
-      bytes[5] === 0x0a &&
-      bytes[6] === 0x1a &&
-      bytes[7] === 0x0a
-    ) {
-      return { extension: 'png', contentType: 'image/png' }
-    }
-    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-      return { extension: 'jpg', contentType: 'image/jpeg' }
-    }
-    if (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 &&
-      bytes[1] === 0x49 &&
-      bytes[2] === 0x46 &&
-      bytes[3] === 0x46 &&
-      bytes[8] === 0x57 &&
-      bytes[9] === 0x45 &&
-      bytes[10] === 0x42 &&
-      bytes[11] === 0x50
-    ) {
-      return { extension: 'webp', contentType: 'image/webp' }
-    }
-  }
-
-  return { extension: 'jpg', contentType: 'image/jpeg' }
-}
-
 function resolveImageStoragePath(storagePath: string, extension: string) {
   if (/\.(?:png|jpe?g|webp)$/i.test(storagePath)) {
     return storagePath
   }
   return `${storagePath}.${extension}`
-}
-
-async function fetchSyncImage(url: string, signal: AbortSignal | undefined): Promise<Response | null> {
-  let currentUrl = url
-  for (let redirects = 0; redirects <= 5; redirects++) {
-    const response = await fetch(currentUrl, { keepalive: true, redirect: 'manual', signal })
-    if (![301, 302, 303, 307, 308].includes(response.status)) {
-      return response
-    }
-    const location = response.headers.get('location')
-    await response.body?.cancel().catch(() => undefined)
-    if (!location) {
-      return null
-    }
-
-    const destination = normalizeAssetReference(new URL(location, currentUrl).toString())
-    if (!destination) {
-      return null
-    }
-    currentUrl = destination
-  }
-  return null
 }
 
 async function downloadAndSaveImage(assetReference: string, storagePath: string, options: { timeoutMs?: number } = {}) {
@@ -3131,8 +3062,9 @@ async function downloadAndSaveImage(assetReference: string, storagePath: string,
         }
         const cachedResponse = await fetch(publicUrl, {
           method: 'HEAD',
+          redirect: 'error',
           keepalive: true,
-          signal: remainingTimeout === undefined ? undefined : AbortSignal.timeout(Math.max(1, remainingTimeout)),
+          signal: AbortSignal.timeout(Math.max(1, remainingTimeout ?? 10_000)),
         }).catch(() => null)
         if (cachedResponse?.ok) {
           return storagePath
@@ -3146,30 +3078,28 @@ async function downloadAndSaveImage(assetReference: string, storagePath: string,
     }
 
     const managedAsset = new URL(normalizedReference).origin === resolvePublicRuntimeEnv(process.env).assetsUrl
-    let imageBuffer: ArrayBuffer
     try {
-      const response = await fetchSyncImage(
-        normalizedReference,
-        managedAsset || remainingTimeout !== undefined
-          ? AbortSignal.timeout(Math.max(1, remainingTimeout ?? 10_000))
-          : undefined,
-      )
-      if (!response?.ok) {
-        if (managedAsset && response && isTransientAssetResponse(response.status)) {
-          throw new Error(`Asset server returned HTTP ${response.status}`)
+      const response = await fetchSafeSyncImageResponse(normalizedReference, Math.max(1, remainingTimeout ?? 10_000))
+      if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+        if (managedAsset && response && isTransientAssetResponse(response.statusCode)) {
+          throw new Error(`Asset server returned HTTP ${response.statusCode}`)
         }
         return null
       }
-      imageBuffer = await response.arrayBuffer()
-      const imageBytes = new Uint8Array(imageBuffer)
-      const resolvedMeta = resolveImageMeta(response.headers.get('content-type'), imageBytes)
+      if (!response.body) {
+        return null
+      }
+      const resolvedMeta = await resolveSyncImageMeta(response.contentType, response.body)
+      if (!resolvedMeta) {
+        return null
+      }
       const resolvedPath = resolveImageStoragePath(storagePath, resolvedMeta.extension)
       const uploadTimeoutMs = remainingTimeoutMs()
       if (uploadTimeoutMs != null && uploadTimeoutMs <= 0) {
         return null
       }
 
-      const { error } = await uploadPublicAsset(resolvedPath, imageBuffer, {
+      const { error } = await uploadPublicAsset(resolvedPath, response.body, {
         contentType: resolvedMeta.contentType,
         cacheControl: '31536000',
         upsert: true,
