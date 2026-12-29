@@ -39,7 +39,7 @@ import { fetchUserOtherBalance, fetchUserPositionsForMarket } from '@/lib/data-a
 import { formatAmountInputValue, fromMicro } from '@/lib/formatters'
 import { resolveDisplayPrice } from '@/lib/market-chance'
 import { resolveMarketOutcome, resolveOutcomeUnitPrice } from '@/lib/market-pricing'
-import { getLiveMarketTokenIds } from '@/lib/market-settlement'
+import { getOpenMarketOrderBookTokenIds } from '@/lib/market-settlement'
 import { calculateMarketFill, normalizeBookLevels } from '@/lib/order-panel-utils'
 import { cn } from '@/lib/utils'
 import { selectOrderOutcomeAtDisplayedPrice, useIsSingleMarket, useOrder } from '@/stores/useOrder'
@@ -741,7 +741,7 @@ export default function EventMarkets({ event, isMobile }: EventMarketsProps) {
   )
   const { isFetching: isPriceHistoryFetching } = useChanceRefresh({ queryKeys: chanceRefreshQueryKeys })
   const [showResolvedMarkets, setShowResolvedMarkets] = useState(false)
-  const eventTokenIds = useMemo(() => getLiveMarketTokenIds(event.markets), [event.markets])
+  const eventTokenIds = useMemo(() => getOpenMarketOrderBookTokenIds(event.markets), [event.markets])
   const shouldEnableOrderBookPolling = !isSingleMarket
   const orderBookQuery = useOrderBookSummaries(eventTokenIds, { enabled: shouldEnableOrderBookPolling })
   const orderBookSummaries = orderBookQuery.data

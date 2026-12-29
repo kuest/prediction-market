@@ -67,11 +67,11 @@ export function needsLiveMarketPrices(market: SettlementMarket) {
   return getMarketSettlementPayouts(market) === null
 }
 
-export function getLiveMarketTokenIds(markets: SettlementMarket[]) {
+export function getOpenMarketOrderBookTokenIds(markets: SettlementMarket[]) {
   return [
     ...new Set(
       markets
-        .filter(needsLiveMarketPrices)
+        .filter((market) => !market.is_resolved && !market.condition?.resolved)
         .flatMap((market) =>
           (market.outcomes ?? []).flatMap((outcome) => (outcome.token_id ? [outcome.token_id] : [])),
         ),

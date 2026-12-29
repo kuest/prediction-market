@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test'
 
 import {
   filterLiveMarketPriceOverrides,
-  getLiveMarketTokenIds,
   getMarketSettlementPayouts,
+  getOpenMarketOrderBookTokenIds,
   needsLiveMarketPrices,
 } from '@/lib/market-settlement'
 
@@ -52,7 +52,7 @@ describe('persisted market settlement', () => {
     })
   })
 
-  it('requests order books only for markets without a complete settlement', () => {
+  it('requests order books only for markets the event page treats as open', () => {
     const complete = {
       ...settled,
       outcomes: [
@@ -63,11 +63,13 @@ describe('persisted market settlement', () => {
     const active = {
       ...complete,
       is_resolved: false,
+      condition: { resolved: false },
       outcomes: [
         { ...outcome(0, null), token_id: 'open-yes' },
         { ...outcome(1, null), token_id: 'open-no' },
       ],
     }
+    const delayedMarketFlag = { ...active, condition: { resolved: true } }
     const incomplete = {
       ...complete,
       outcomes: [
@@ -75,12 +77,11 @@ describe('persisted market settlement', () => {
         { ...outcome(1, null), token_id: 'pending-no' },
       ],
     }
-    expect(getLiveMarketTokenIds([complete])).toEqual([])
-    expect(getLiveMarketTokenIds([complete, active, incomplete, active])).toEqual([
+    expect(needsLiveMarketPrices(incomplete)).toBe(true)
+    expect(getOpenMarketOrderBookTokenIds([complete, delayedMarketFlag, incomplete])).toEqual([])
+    expect(getOpenMarketOrderBookTokenIds([complete, active, delayedMarketFlag, incomplete, active])).toEqual([
       'open-yes',
       'open-no',
-      'pending-yes',
-      'pending-no',
     ])
   })
 
