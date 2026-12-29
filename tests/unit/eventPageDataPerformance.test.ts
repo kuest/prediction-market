@@ -12,21 +12,33 @@ const mocks = hoisted(() => ({
   chart: mock(),
   settings: mock(),
   sportsGroup: mock(),
+  route: mock(),
+  title: mock(),
+  canonicalSports: mock(),
+  theme: mock(),
 }))
 
 void mock.module('next/cache', () => ({ cacheLife: mocks.cacheLife, cacheTag: mocks.cacheTag }))
 void mock.module('@/lib/db/queries/event', () => ({
   EventRepository: {
     getEventBySlug: mocks.event,
+    getEventRouteBySlug: mocks.route,
+    getEventTitleBySlug: mocks.title,
+    getCanonicalEventSlugBySportsPath: mocks.canonicalSports,
     getSeriesEventsBySeriesSlug: mocks.series,
     getLiveChartConfigBySeriesSlug: mocks.chart,
   },
 }))
 void mock.module('@/lib/ai/market-context-config', () => ({ loadMarketContextSettings: mocks.settings }))
 void mock.module('@/lib/sports-event-group', () => ({ resolveSportsEventGroupPayload: mocks.sportsGroup }))
-void mock.module('@/lib/theme-settings', () => ({ loadRuntimeThemeState: mock() }))
+void mock.module('@/lib/theme-settings', () => ({ loadRuntimeThemeState: mocks.theme }))
 
-const { loadEventPagePublicContentData } = await import('@/lib/event-page-data')
+const {
+  loadEventPagePublicContentData,
+  getEventRouteBySlug,
+  loadEventPageShellData,
+  resolveCanonicalEventSlugFromSportsPath,
+} = await import('@/lib/event-page-data')
 
 const event = {
   id: 'btc-current',
@@ -48,6 +60,10 @@ describe('event page first-load data', () => {
     mocks.series.mockResolvedValue({ data: [], error: null })
     mocks.chart.mockResolvedValue({ data: null, error: null })
     mocks.settings.mockResolvedValue({ enabled: true, apiKey: 'configured' })
+    mocks.route.mockResolvedValue({ data: { slug: 'bitcoin-current' }, error: null })
+    mocks.title.mockResolvedValue({ data: { title: 'Bitcoin up or down' }, error: null })
+    mocks.theme.mockResolvedValue({ site: { name: 'Kuest' } })
+    mocks.canonicalSports.mockResolvedValue({ data: { slug: 'match' }, error: null })
     mocks.sportsGroup.mockImplementation(async (sourceEvent: Event) => sourceEvent)
   })
 
@@ -58,6 +74,7 @@ describe('event page first-load data', () => {
     const result = await loadEventPagePublicContentData(event.slug, 'en')
 
     expect(result?.event).toBe(archived)
+    expect(mocks.event).toHaveBeenCalledWith(event.slug, '', 'en', 'page', expect.any(Function))
     expect(result?.seriesEvents.map((entry) => entry.slug)).toEqual([event.slug])
     expect(mocks.series).not.toHaveBeenCalled()
     expect(mocks.chart).toHaveBeenCalledWith('btc-5m', true)
@@ -142,10 +159,53 @@ describe('event page first-load data', () => {
     },
   )
 
+  it('tags localized content without invalidating English pages for a translation write', async () => {
+    await loadEventPagePublicContentData(event.slug, 'pt')
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`], [`event-translation:${event.id}:pt`]])
+    mocks.cacheTag.mockClear()
+    await loadEventPagePublicContentData(event.slug, 'en')
+    expect(mocks.cacheTag.mock.calls).toEqual([[`event:${event.slug}`]])
+  })
+
   it('uses the short retry policy for missing event data', async () => {
-    mocks.event.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    mocks.event.mockResolvedValueOnce({ data: null, error: 'Event not found' })
     expect(await loadEventPagePublicContentData(event.slug, 'en')).toBeNull()
     expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 60, expire: 3_660 })
+    mocks.event.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    await expect(loadEventPagePublicContentData(event.slug, 'en')).rejects.toThrow('Failed to load event content')
+  })
+
+  it('distinguishes actual missing routes/titles from transient data failures', async () => {
+    mocks.route.mockResolvedValueOnce({ data: null, error: 'Event not found' })
+    expect(await getEventRouteBySlug(event.slug)).toBeNull()
+    mocks.route.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    await expect(getEventRouteBySlug(event.slug)).rejects.toThrow('Failed to load event route')
+    mocks.title.mockResolvedValueOnce({ data: null, error: 'Event not found' })
+    expect((await loadEventPageShellData(event.slug, 'en')).title).toBeNull()
+    mocks.title.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    await expect(loadEventPageShellData(event.slug, 'en')).rejects.toThrow('Failed to load event title')
+    mocks.canonicalSports.mockResolvedValueOnce({ data: null, error: 'Event not found' })
+    expect(await resolveCanonicalEventSlugFromSportsPath('soccer', 'match')).toBeNull()
+    mocks.canonicalSports.mockResolvedValueOnce({ data: null, error: 'Database temporarily unavailable' })
+    await expect(resolveCanonicalEventSlugFromSportsPath('soccer', 'match')).rejects.toThrow(
+      'Failed to resolve sports event route',
+    )
+  })
+
+  it('retains the event and avoids a duplicate chart lookup after the repository chart fails', async () => {
+    mocks.event.mockImplementationOnce(async (_slug, _userId, _locale, _scope, onLiveChartError) => {
+      onLiveChartError()
+      return { data: { ...event, status: 'resolved' }, error: null }
+    })
+    const degraded = await loadEventPagePublicContentData(event.slug, 'en')
+    expect(degraded?.event.slug).toBe(event.slug)
+    expect(degraded?.isDegraded).toBe(true)
+    expect(degraded?.liveChartConfig).toBeNull()
+    expect(mocks.chart).not.toHaveBeenCalled()
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 60, revalidate: 900, expire: 3_660 })
+    mocks.chart.mockResolvedValueOnce({ data: { enabled: true }, error: null })
+    expect((await loadEventPagePublicContentData(event.slug, 'en'))?.isDegraded).toBe(false)
+    expect(mocks.chart).toHaveBeenCalledTimes(1)
   })
 
   it('uses the short retry policy when chart config fails and recovers on a later load', async () => {

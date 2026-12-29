@@ -3,9 +3,11 @@ import type { NextConfig } from 'next'
 import { withSentryConfig } from '@sentry/nextjs/config'
 import { createMDX } from 'fumadocs-mdx/next'
 import createNextIntlPlugin from 'next-intl/plugin'
+import { PHASE_PRODUCTION_BUILD } from 'next/constants'
 
 import { resolveCommitSha } from '@/lib/git'
 import { getOptimizedImageRemotePatterns } from '@/lib/image/image-optimization'
+import { resolvePublicShellPrerenderMode } from '@/lib/public-shell-env'
 
 const optimizedImageRemotePatterns = getOptimizedImageRemotePatterns(process.env)
 const commitSha = resolveCommitSha()
@@ -116,6 +118,12 @@ const config: NextConfig = {
   },
   env: {
     COMMIT_SHA: commitSha,
+    KUEST_ARTIFACT_PRERENDER_PUBLIC_SHELL: String(
+      resolvePublicShellPrerenderMode({
+        ...process.env,
+        NEXT_PHASE: process.env.NODE_ENV === 'production' ? 'phase-production-build' : undefined,
+      }),
+    ),
   },
 }
 
@@ -136,7 +144,23 @@ const withNextIntl = createNextIntlPlugin({
   },
 })
 
-export default withSentryConfig(withNextIntl(withMDX(config)), {
-  telemetry: false,
-  silent: true,
-})
+export default async function getConfig(phase: string) {
+  const buildConfig: NextConfig = { ...config, env: { ...config.env } }
+  if (phase === PHASE_PRODUCTION_BUILD) {
+    try {
+      const { collectAdminOnlyMessageIds } = await import('./scripts/admin-message-ids')
+      buildConfig.env = {
+        ...buildConfig.env,
+        KUEST_ADMIN_ONLY_MESSAGE_IDS: JSON.stringify(await collectAdminOnlyMessageIds()),
+      }
+    } catch {
+      buildConfig.env = { ...buildConfig.env, KUEST_ADMIN_ONLY_MESSAGE_IDS: '[]' }
+      console.warn('Could not isolate admin locale messages; preserving full client catalogs.')
+    }
+  }
+
+  return withSentryConfig(withNextIntl(withMDX(buildConfig)), {
+    telemetry: false,
+    silent: true,
+  })
+}

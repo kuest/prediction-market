@@ -21,6 +21,7 @@ void mock.module('@/lib/db/queries/event', () => ({
   EventRepository: {
     getEventsBySlugs: (...args: any[]) => mocks.getEventsBySlugs(...args),
     listEvents: (...args: any[]) => mocks.listEvents(...args),
+    listEventCandidates: (...args: any[]) => mocks.listEvents(...args),
   },
 }))
 

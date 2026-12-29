@@ -119,10 +119,16 @@ export async function buildEventPageMetadata({
   locale,
   marketSlug,
 }: BuildEventPageMetadataOptions): Promise<Metadata> {
-  const shellData = await loadEventPageShellData(eventSlug, locale)
+  const shellData = await loadEventPageShellData(eventSlug, locale, marketSlug?.trim() || undefined)
   const title = shellData.title
 
-  if (!title) {
+  if (
+    !title ||
+    !shellData.route ||
+    (marketSlug &&
+      shellData.route.market_exists !== true &&
+      !isRedundantSettledUpDownMarket(shellData.route, marketSlug))
+  ) {
     notFound()
   }
 

@@ -21,6 +21,7 @@ export const cacheTags = {
   homeFeaturedEvents: 'home:featured-events',
   /** Per-event content surfaces (page data, title, route resolution). */
   event: (key: string) => `event:${key}`,
+  eventTranslation: (eventId: string, locale: string) => `event-translation:${eventId}:${locale}`,
   /** Series event navigation and live-series pill data. */
   seriesEvents: (key: string) => `series-events:${key.trim()}`,
   /** Shared series history affected by admin event/category visibility changes. */
@@ -29,6 +30,9 @@ export const cacheTags = {
   adminCategories: 'admin:categories',
   /** Per-locale main navigation tags. */
   mainTags: (locale: string) => `main-tags:${locale}`,
+  mainTagStructure: 'main-tags:structure',
+  mainTagName: (tagId: number, locale: string) => `main-tag-name:${tagId}:${locale}`,
+  mainTagCounts: 'main-tags:counts',
   /** Site settings (admin-edited identity, branding, integrations). */
   settings: 'settings',
   /** Localized Terms of Use content. */

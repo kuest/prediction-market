@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, like, lte, or, sql } from 'drizzle-orm'
+import { revalidateTag } from 'next/cache'
 import { createHash } from 'node:crypto'
 
 import type { NonDefaultLocale } from '@/i18n/locales'
@@ -16,6 +17,7 @@ import {
 import { LOCALE_LABELS } from '@/i18n/locales'
 import { loadOpenRouterProviderSettings } from '@/lib/ai/market-context-config'
 import { requestOpenRouterCompletion } from '@/lib/ai/openrouter'
+import { cacheTags } from '@/lib/cache-tags'
 import {
   event_translations as eventTranslationsTable,
   events as eventsTable,
@@ -31,6 +33,7 @@ import {
   resolveDeterministicTranslation,
   resolveTranslationSourceFingerprint,
 } from '@/lib/translations/batch'
+import { invalidateEventTranslations } from '@/lib/translations/cache'
 import {
   isNonDefaultLocale,
   parseEventJobPayload,
@@ -157,6 +160,7 @@ interface PendingTagTranslationJob {
 }
 
 interface PendingEventRulesTranslationJob {
+  eventTitle: string
   kind: typeof EVENT_RULES_TRANSLATION_JOB_TYPE
   claimed: TranslationJobRow
   identity: JobIdentity
@@ -516,7 +520,7 @@ async function scheduleRetry(job: TranslationJobRow, rawError: unknown): Promise
 
 async function loadEventSourcesMap(eventIds: string[]) {
   const uniqueIds = [...new Set(eventIds)]
-  const map = new Map<string, { resolved: boolean; title: string; rules: string | null }>()
+  const map = new Map<string, { resolved: boolean; title: string; originalTitle: string; rules: string | null }>()
   if (uniqueIds.length === 0) {
     return map
   }
@@ -540,6 +544,7 @@ async function loadEventSourcesMap(eventIds: string[]) {
     map.set(row.id, {
       resolved: row.status === 'resolved' || row.resolved_at !== null,
       title,
+      originalTitle: row.title,
       rules: typeof row.rules === 'string' && row.rules.trim() ? row.rules.trim() : null,
     })
   }
@@ -657,7 +662,7 @@ async function upsertAutoEventTranslation(
     is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(eventTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -665,27 +670,22 @@ async function upsertAutoEventTranslation(
       set: payload,
       setWhere: eq(eventTranslationsTable.is_manual, false),
     })
+    .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
+
+  invalidateEventTranslations(affectedRows)
 }
 
 async function upsertAutoEventRulesTranslation(
   eventId: string,
+  eventTitle: string,
   locale: NonDefaultLocale,
   rules: string,
   sourceHash: string,
 ) {
-  const eventRows = await db
-    .select({ title: eventsTable.title })
-    .from(eventsTable)
-    .where(eq(eventsTable.id, eventId))
-    .limit(1)
-  const event = eventRows[0]
-  if (!event) {
-    throw new Error(`Event ${eventId} not found`)
-  }
   const payload = {
     event_id: eventId,
     locale,
-    title: event.title,
+    title: eventTitle,
     source_hash: '',
     is_manual: false,
     rules,
@@ -693,7 +693,7 @@ async function upsertAutoEventRulesTranslation(
     rules_is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(eventTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -705,6 +705,9 @@ async function upsertAutoEventRulesTranslation(
       },
       setWhere: eq(eventTranslationsTable.rules_is_manual, false),
     })
+    .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
+
+  invalidateEventTranslations(affectedRows)
 }
 
 async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale, name: string, sourceHash: string) {
@@ -716,7 +719,7 @@ async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale,
     is_manual: false,
   }
 
-  await db
+  const affectedRows = await db
     .insert(tagTranslationsTable)
     .values(payload)
     .onConflictDoUpdate({
@@ -724,6 +727,12 @@ async function upsertAutoTagTranslation(tagId: number, locale: NonDefaultLocale,
       set: payload,
       setWhere: eq(tagTranslationsTable.is_manual, false),
     })
+    .returning({ tag_id: tagTranslationsTable.tag_id })
+
+  if (affectedRows.length > 0) {
+    revalidateTag(cacheTags.mainTags(locale), { expire: 0 })
+    revalidateTag(cacheTags.mainTagName(tagId, locale), { expire: 0 })
+  }
 }
 function extractJsonObject(raw: string) {
   const trimmed = raw.trim()
@@ -994,6 +1003,7 @@ async function processPendingLocaleTranslationJobs(
       if (pendingJob.kind === EVENT_RULES_TRANSLATION_JOB_TYPE) {
         await upsertAutoEventRulesTranslation(
           pendingJob.eventId,
+          pendingJob.eventTitle,
           pendingJob.locale,
           translatedText,
           pendingJob.sourceHash,
@@ -1174,6 +1184,7 @@ async function preparePendingTranslationJobs(
         }
         pendingJobs.push({
           kind: EVENT_RULES_TRANSLATION_JOB_TYPE,
+          eventTitle: eventSource.originalTitle,
           claimed: claimedJob.claimed,
           identity: claimedJob.identity,
           eventId: claimedJob.payload.event_id,

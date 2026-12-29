@@ -36,6 +36,7 @@ import { useWindowSize } from '@/hooks/useWindowSize'
 import { OUTCOME_INDEX } from '@/lib/constants'
 import { formatCurrency, formatDate } from '@/lib/formatters'
 import { resolveDisplayPrice } from '@/lib/market-chance'
+import { getMarketSettlementPayouts } from '@/lib/market-settlement'
 import { isMarketNew } from '@/lib/utils'
 
 interface MarketOutcomeGraphProps {
@@ -265,8 +266,12 @@ export default function MarketOutcomeGraph({
     targets: marketTargets,
     eventCreatedAt,
   })
-  const marketQuotesByMarket = useEventMarketQuotes(marketTargets)
+  const settlementPayouts = useMemo(() => getMarketSettlementPayouts(market), [market])
+  const marketQuotesByMarket = useEventMarketQuotes(marketTargets, { enabled: settlementPayouts === null })
   const liveYesChance = useMemo(() => {
+    if (settlementPayouts !== null) {
+      return null
+    }
     const quote = marketQuotesByMarket[market.condition_id]
     const lastTrade = latestRawPrices[market.condition_id]
     const displayPrice = resolveDisplayPrice({
@@ -277,7 +282,7 @@ export default function MarketOutcomeGraph({
     })
 
     return typeof displayPrice === 'number' && Number.isFinite(displayPrice) ? displayPrice * 100 : null
-  }, [latestRawPrices, market.condition_id, marketQuotesByMarket])
+  }, [latestRawPrices, market.condition_id, marketQuotesByMarket, settlementPayouts])
   const normalizedHistoryForChart = useMemo(() => {
     if (typeof liveYesChance !== 'number' || !Number.isFinite(liveYesChance)) {
       return normalizedHistory
@@ -387,16 +392,20 @@ export default function MarketOutcomeGraph({
       ? Math.max(0, Math.min(100, 100 - normalizedYesChance))
       : normalizedYesChance
   }, [activeOutcomeIndex, activeSeriesKey, liveYesChance, showBothOutcomes])
+  const settlementPayout = settlementPayouts?.get(activeOutcomeIndex)
+  const settlementChance = settlementPayout == null ? null : settlementPayout * 100
   const hoveredValue = cursorSnapshot?.values?.[activeSeriesKey]
   const resolvedValue =
-    typeof hoveredValue === 'number' && Number.isFinite(hoveredValue) ? hoveredValue : (liveActiveChance ?? latestValue)
+    typeof hoveredValue === 'number' && Number.isFinite(hoveredValue)
+      ? hoveredValue
+      : (settlementChance ?? liveActiveChance ?? latestValue)
   const currentValue = resolvedValue
 
   return (
     <>
       <EventChartLayout
         header={
-          hasChartData ? (
+          hasChartData || settlementChance !== null ? (
             <EventChartHeader
               isSingleMarket
               activeOutcomeIndex={activeOutcome.outcome_index as typeof OUTCOME_INDEX.YES | typeof OUTCOME_INDEX.NO}

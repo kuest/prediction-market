@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import * as actualNextCache from 'next/cache'
 
-import { hoisted, useRealTimers } from '../bun-test-helpers'
+import { hoisted, useFakeTimers, useRealTimers } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
   listHomeEventsPage: mock(),
+}))
+
+void mock.module('@/lib/platform-layout-navigation', () => ({
+  loadPlatformNavigation: mock().mockResolvedValue({ tags: [], childParentMap: {} }),
 }))
 
 void mock.module('@/lib/home-events-page', () => ({
@@ -73,6 +77,30 @@ describe('homeContent', () => {
     expect(mocks.listHomeEventsPage).toHaveBeenCalledWith(
       expect.objectContaining({
         currentTimestamp,
+      }),
+    )
+  })
+
+  it('uses the current time bucket when prerendering the public shell', async () => {
+    useFakeTimers()
+    jest.setSystemTime(new Date('2026-05-11T12:44:59.999Z'))
+    mocks.listHomeEventsPage.mockResolvedValue({ data: [], error: null })
+
+    const HomeContent = (await import('@/app/[locale]/(platform)/(home)/_components/HomeContent')).default
+    await HomeContent({ currentTimestamp: null })
+
+    expect(mocks.listHomeEventsPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currentTimestamp: Date.parse('2026-05-11T12:40:00.000Z'),
+      }),
+    )
+
+    jest.setSystemTime(new Date('2026-05-11T12:45:00.000Z'))
+    await HomeContent({ currentTimestamp: null })
+
+    expect(mocks.listHomeEventsPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        currentTimestamp: Date.parse('2026-05-11T12:45:00.000Z'),
       }),
     )
   })

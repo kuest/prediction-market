@@ -1,99 +1,22 @@
 'use client'
 
 import { useLocale } from 'next-intl'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import type { PlatformNavigationTag } from '@/lib/platform-navigation'
+import type { EventHeaderTaxonomy, EventHeaderTaxonomyItemData } from '@/lib/event-header-taxonomy'
 import type { Event } from '@/types'
 
 import IntentPrefetchLink from '@/app/[locale]/(platform)/_components/IntentPrefetchLink'
-import { usePlatformNavigationData } from '@/app/[locale]/(platform)/_providers/PlatformNavigationProvider'
 import EventBookmark from '@/app/[locale]/(platform)/event/[slug]/_components/EventBookmark'
 import EventEmbed from '@/app/[locale]/(platform)/event/[slug]/_components/EventEmbed'
 import EventShare from '@/app/[locale]/(platform)/event/[slug]/_components/EventShare'
 import EventIconImage from '@/components/EventIconImage'
 import { resolveCryptoCadenceEventPresentation } from '@/lib/crypto-cadence-event'
-import { resolveEventHeaderSubcategoryHref } from '@/lib/event-header-routing'
-import { isPlatformMainCategorySlug } from '@/lib/platform-routing'
 import { cn } from '@/lib/utils'
 
 interface EventHeaderProps {
   event: Event
-}
-
-interface EventHeaderTaxonomyItemData {
-  href: string | null
-  label: string
-}
-
-interface EventHeaderTaxonomy {
-  category: EventHeaderTaxonomyItemData
-  subcategory: EventHeaderTaxonomyItemData | null
-}
-
-function normalizeTagSlug(value: string | null | undefined) {
-  return value?.trim().toLowerCase() ?? ''
-}
-
-function resolveEventHeaderTaxonomy({
-  event,
-  childParentMap,
-  tags,
-}: {
-  childParentMap: Record<string, string>
-  event: Event
-  tags: PlatformNavigationTag[]
-}): EventHeaderTaxonomy | null {
-  const normalizedEventTags = event.tags
-    .map((tag) => ({
-      isMainCategory: tag.isMainCategory,
-      label: tag.name.trim(),
-      slug: normalizeTagSlug(tag.slug),
-    }))
-    .filter((tag) => tag.slug.length > 0)
-
-  const mainEventTag =
-    normalizedEventTags.find((tag) => tag.isMainCategory && isPlatformMainCategorySlug(tag.slug)) ?? null
-  const fallbackTaggedSubcategory =
-    normalizedEventTags.find((tag) => !tag.isMainCategory && childParentMap[tag.slug]) ?? null
-  const resolvedMainSlug =
-    mainEventTag?.slug ??
-    (fallbackTaggedSubcategory ? normalizeTagSlug(childParentMap[fallbackTaggedSubcategory.slug]) : '')
-
-  const navigationMainTag = tags.find((tag) => normalizeTagSlug(tag.slug) === resolvedMainSlug) ?? null
-  const categoryLabel = navigationMainTag?.name.trim() || mainEventTag?.label || event.main_tag?.trim() || null
-
-  if (!categoryLabel) {
-    return null
-  }
-
-  const nonMainEventTags = normalizedEventTags.filter((tag) => !tag.isMainCategory && tag.slug !== resolvedMainSlug)
-  const nonMainEventTagSlugs = new Set(nonMainEventTags.map((tag) => tag.slug))
-  const matchedSubcategory =
-    navigationMainTag?.childs.find((child) => nonMainEventTagSlugs.has(normalizeTagSlug(child.slug))) ?? null
-  const fallbackSubcategory = matchedSubcategory ? null : (nonMainEventTags[0] ?? null)
-
-  return {
-    category: {
-      href: navigationMainTag ? `/${resolvedMainSlug}` : null,
-      label: categoryLabel,
-    },
-    subcategory: matchedSubcategory
-      ? {
-          href: resolveEventHeaderSubcategoryHref({
-            event,
-            mainSlug: resolvedMainSlug,
-            subcategorySlug: matchedSubcategory.slug,
-          }),
-          label: matchedSubcategory.name.trim(),
-        }
-      : fallbackSubcategory
-        ? {
-            href: null,
-            label: fallbackSubcategory.label,
-          }
-        : null,
-  }
+  taxonomy: EventHeaderTaxonomy | null
 }
 
 function useScrollPastThreshold(threshold: number) {
@@ -136,20 +59,10 @@ function EventHeaderTaxonomyItem({ href, label, className }: EventHeaderTaxonomy
   )
 }
 
-export default function EventHeader({ event }: EventHeaderProps) {
+export default function EventHeader({ event, taxonomy }: EventHeaderProps) {
   const scrolled = useScrollPastThreshold(20)
   const locale = useLocale()
-  const { childParentMap, tags } = usePlatformNavigationData()
   const cryptoCadencePresentation = resolveCryptoCadenceEventPresentation(event, locale)
-  const taxonomy = useMemo(
-    () =>
-      resolveEventHeaderTaxonomy({
-        event,
-        childParentMap,
-        tags,
-      }),
-    [childParentMap, event, tags],
-  )
 
   return (
     <div

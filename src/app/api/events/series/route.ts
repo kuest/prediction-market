@@ -40,14 +40,17 @@ export async function GET(request: Request) {
       return NextResponse.json([], { headers: { 'Cache-Control': 'no-store' } })
     }
 
-    const { data, error } = await EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
+    const navigation = searchParams.get('view') === 'navigation'
+    const { data, error } = navigation
+      ? await EventRepository.getSeriesEventsBySeriesSlug(seriesSlug, { mode: 'navigation', currentSlug: eventSlug })
+      : await EventRepository.getSeriesEventsBySeriesSlug(seriesSlug)
     if (error) {
       throw error
     }
 
     const seriesEvents = data ?? []
     let result = seriesEvents
-    if (searchParams.get('view') === 'navigation') {
+    if (navigation) {
       const initial = selectInitialSeriesEvents(seriesEvents, eventSlug)
       if (initial.some((entry) => entry.slug === eventSlug)) {
         result = initial

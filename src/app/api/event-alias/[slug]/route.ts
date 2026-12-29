@@ -1,6 +1,7 @@
 import { cacheTags } from '@/lib/cache-tags'
 import { EventRepository } from '@/lib/db/queries/event'
 import { isEventAliasCandidate } from '@/lib/event-alias-redirect'
+import { EVENT_NOT_FOUND } from '@/lib/event-page-cache'
 import { isRedundantSettledUpDownMarket } from '@/lib/events-routing'
 
 export async function GET(request: Request, { params }: RouteContext<'/api/event-alias/[slug]'>) {
@@ -9,7 +10,10 @@ export async function GET(request: Request, { params }: RouteContext<'/api/event
     return new Response(null, { status: 400, headers: { 'Cache-Control': 'no-store' } })
   }
 
-  const { data } = await EventRepository.getEventRouteBySlug(slug, 'alias')
+  const { data, error } = await EventRepository.getEventRouteBySlug(slug, 'alias')
+  if (error && error !== EVENT_NOT_FOUND) {
+    return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } })
+  }
   const shouldRedirect = Boolean(data && isRedundantSettledUpDownMarket(data, slug))
   const maxAge = shouldRedirect ? 86_400 : 30
 

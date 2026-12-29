@@ -22,6 +22,12 @@ import {
   tryAcquireSyncLock,
   updateSyncStatus,
 } from '@/lib/sync/cron-route'
+import {
+  clearResolutionFinalization,
+  reconcilePendingResolutionPayouts,
+  recoverResolutionFinalization,
+  stageResolutionFinalization,
+} from '@/lib/sync/resolution-payout-reconciliation'
 
 export const maxDuration = 300
 
@@ -193,17 +199,11 @@ function parseOptionalInt(rawValue?: string): number | null {
 
 async function syncResolutions(): Promise<SyncStats> {
   const syncStartedAt = Date.now()
+  await recoverResolutionFinalization(async (eventIds) => {
+    await updateEventStatusesFromMarketsBatch(eventIds)
+    await invalidateEventCaches(eventIds, { includeList: true })
+  })
   const trackedAuthors = await loadTrackedResolutionAuthors()
-  if (trackedAuthors.length === 0) {
-    return {
-      fetchedCount: 0,
-      processedCount: 0,
-      skippedCount: 0,
-      errors: [],
-      timeLimitReached: false,
-    }
-  }
-
   let cursor = await getLastResolutionCursor()
 
   let fetchedCount = 0
@@ -211,11 +211,7 @@ async function syncResolutions(): Promise<SyncStats> {
   let skippedCount = 0
   const errors: { questionId: string; error: string }[] = []
   let timeLimitReached = false
-  const eventIdsNeedingStatusUpdate = new Set<string>()
-  const eventIdsNeedingCacheInvalidation = new Set<string>()
-  let shouldInvalidateListCache = false
-
-  while (Date.now() - syncStartedAt < SYNC_TIME_LIMIT_MS) {
+  while (trackedAuthors.length > 0 && Date.now() - syncStartedAt < SYNC_TIME_LIMIT_MS) {
     const page = await fetchResolutionPage(trackedAuthors, cursor)
 
     if (page.resolutions.length === 0) {
@@ -241,7 +237,12 @@ async function syncResolutions(): Promise<SyncStats> {
       })
     }
 
+    const markerId = await stageResolutionFinalization(
+      [...marketContextMap.values()].flatMap((context) => (context.eventId ? [context.eventId] : [])),
+    )
     let lastPersistableCursor: ResolutionCursor | null = null
+    const eventIds = new Set<string>()
+    let replayedEvent = false
 
     for (const resolution of page.resolutions) {
       if (Date.now() - syncStartedAt >= SYNC_TIME_LIMIT_MS) {
@@ -250,71 +251,46 @@ async function syncResolutions(): Promise<SyncStats> {
       }
 
       const lastUpdateTimestamp = Number(resolution.lastUpdateTimestamp)
-      if (Number.isNaN(lastUpdateTimestamp)) {
-        errors.push({
-          questionId: resolution.id,
-          error: `Invalid lastUpdateTimestamp: ${resolution.lastUpdateTimestamp}`,
-        })
-        continue
+      if (!isValidResolutionTimestamp(lastUpdateTimestamp) || !resolution.id) {
+        throw new Error(`Invalid resolution cursor for ${resolution.id}: ${resolution.lastUpdateTimestamp}`)
       }
 
+      const nextCursor = { lastUpdateTimestamp, id: resolution.id }
       const conditionId = conditionIdByResolutionId.get(resolution.id.toLowerCase())
       if (!conditionId) {
         skippedCount++
+        lastPersistableCursor = nextCursor
+        continue
+      }
+      if (resolution.status != null && typeof resolution.status !== 'string') {
+        errors.push({ questionId: resolution.id, error: 'Invalid resolution status' })
+        lastPersistableCursor = nextCursor
         continue
       }
 
-      const nextCursor = {
-        lastUpdateTimestamp,
-        id: resolution.id,
+      const marketContext = marketContextMap.get(conditionId) ?? { eventId: null, negRisk: false }
+      const processResult = await processResolution(resolution, conditionId, marketContext)
+      if (processResult.eventId) {
+        eventIds.add(processResult.eventId)
+        replayedEvent ||= !processResult.changed
       }
-
-      try {
-        const marketContext = marketContextMap.get(conditionId) ?? { eventId: null, negRisk: false }
-        const processResult = await processResolution(resolution, conditionId, marketContext)
-        if (processResult.eventId && processResult.changed) {
-          eventIdsNeedingStatusUpdate.add(processResult.eventId)
-          eventIdsNeedingCacheInvalidation.add(processResult.eventId)
-        }
-        processedCount++
-        lastPersistableCursor = nextCursor
-      } catch (error: any) {
-        errors.push({
-          questionId: resolution.id,
-          error: error.message ?? String(error),
-        })
-        // Avoid blocking the sync forever on a single malformed row.
-        lastPersistableCursor = nextCursor
-      }
+      processedCount++
+      lastPersistableCursor = nextCursor
     }
 
+    // A page is acknowledged only after its derived state and cache invalidations are complete.
+    // Replayed rows still invalidate: the previous execution may have committed updates but stopped here.
+    if (eventIds.size > 0) {
+      const ids = [...eventIds]
+      const changedEventIds = await updateEventStatusesFromMarketsBatch(ids)
+      await invalidateEventCaches(ids, { includeList: replayedEvent || changedEventIds.length > 0 })
+    }
+    if (markerId) {
+      await clearResolutionFinalization(markerId)
+    }
     if (lastPersistableCursor) {
       await updateResolutionCursor(lastPersistableCursor)
       cursor = lastPersistableCursor
-    } else if (!timeLimitReached) {
-      // Avoid stalling forever when a page only contains unknown IDs.
-      const lastResolutionInPage = page.resolutions.at(-1)
-      const pageEndTimestamp = Number(lastResolutionInPage?.lastUpdateTimestamp)
-      if (!lastResolutionInPage || Number.isNaN(pageEndTimestamp)) {
-        break
-      }
-      const pageEndCursor = {
-        lastUpdateTimestamp: pageEndTimestamp,
-        id: lastResolutionInPage.id,
-      }
-      await updateResolutionCursor(pageEndCursor)
-      cursor = pageEndCursor
-    }
-
-    if (eventIdsNeedingStatusUpdate.size > 0) {
-      const changedEventIds = await updateEventStatusesFromMarketsBatch(Array.from(eventIdsNeedingStatusUpdate))
-      for (const eventId of changedEventIds) {
-        eventIdsNeedingCacheInvalidation.add(eventId)
-      }
-      if (changedEventIds.length > 0) {
-        shouldInvalidateListCache = true
-      }
-      eventIdsNeedingStatusUpdate.clear()
     }
 
     if (timeLimitReached || page.resolutions.length < RESOLUTION_PAGE_SIZE) {
@@ -322,22 +298,14 @@ async function syncResolutions(): Promise<SyncStats> {
     }
   }
 
-  if (eventIdsNeedingStatusUpdate.size > 0) {
-    const changedEventIds = await updateEventStatusesFromMarketsBatch(Array.from(eventIdsNeedingStatusUpdate))
-    for (const eventId of changedEventIds) {
-      eventIdsNeedingCacheInvalidation.add(eventId)
-    }
-    if (changedEventIds.length > 0) {
-      shouldInvalidateListCache = true
-    }
-  }
-
-  if (eventIdsNeedingCacheInvalidation.size > 0 || shouldInvalidateListCache) {
-    const invalidationSummary = await invalidateEventCaches(Array.from(eventIdsNeedingCacheInvalidation), {
-      includeList: shouldInvalidateListCache,
-    })
-    console.log('🧹 Resolution cache invalidation summary:', invalidationSummary)
-  }
+  await reconcilePendingResolutionPayouts(
+    syncStartedAt + SYNC_TIME_LIMIT_MS,
+    async (eventId) => {
+      await updateEventStatusesFromMarketsBatch([eventId])
+      await invalidateEventCaches([eventId], { includeList: true })
+    },
+    errors,
+  )
 
   return {
     fetchedCount,
@@ -393,6 +361,10 @@ function normalizeResolutionId(value: string | null | undefined) {
   return normalized || null
 }
 
+function isValidResolutionTimestamp(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && !Number.isNaN(new Date(value * 1000).getTime())
+}
+
 async function getLastResolutionCursor(): Promise<ResolutionCursor | null> {
   const rows = await db
     .select({
@@ -405,14 +377,14 @@ async function getLastResolutionCursor(): Promise<ResolutionCursor | null> {
 
   const data = rows[0]
 
-  if (!data?.cursor_updated_at || !data?.cursor_id) {
+  if (data?.cursor_updated_at == null && !data?.cursor_id) {
     return null
   }
 
-  const updatedAt = Number(data.cursor_updated_at)
+  const updatedAt = Number(data?.cursor_updated_at)
 
-  if (Number.isNaN(updatedAt)) {
-    return null
+  if (data?.cursor_updated_at == null || !data.cursor_id || !isValidResolutionTimestamp(updatedAt)) {
+    throw new Error('Invalid stored resolution cursor')
   }
 
   return {
@@ -422,23 +394,19 @@ async function getLastResolutionCursor(): Promise<ResolutionCursor | null> {
 }
 
 async function updateResolutionCursor(cursor: ResolutionCursor) {
-  try {
-    const cursorPayload = {
-      cursor_updated_at: BigInt(cursor.lastUpdateTimestamp),
-      cursor_id: cursor.id,
-    }
+  const cursorPayload = {
+    cursor_updated_at: BigInt(cursor.lastUpdateTimestamp),
+    cursor_id: cursor.id,
+  }
 
-    const updatedRows = await db
-      .update(subgraph_syncs)
-      .set(cursorPayload)
-      .where(and(eq(subgraph_syncs.service_name, 'resolution_sync'), eq(subgraph_syncs.subgraph_name, 'resolution')))
-      .returning({ id: subgraph_syncs.id })
+  const updatedRows = await db
+    .update(subgraph_syncs)
+    .set(cursorPayload)
+    .where(and(eq(subgraph_syncs.service_name, 'resolution_sync'), eq(subgraph_syncs.subgraph_name, 'resolution')))
+    .returning({ id: subgraph_syncs.id })
 
-    if (updatedRows.length === 0) {
-      console.error('Failed to update resolution cursor: missing sync state row for resolution_sync/resolution')
-    }
-  } catch (error) {
-    console.error('Failed to update resolution cursor:', error)
+  if (updatedRows.length === 0) {
+    throw new Error('Failed to update resolution cursor: missing sync state row for resolution_sync/resolution')
   }
 }
 
@@ -533,7 +501,6 @@ async function processResolution(
   )
   const lastUpdateAt = new Date(lastUpdateIso)
   const deadlineAtDate = deadlineAt ? new Date(deadlineAt) : null
-  const nextResolutionPrice = resolutionPrice == null ? null : String(resolutionPrice)
   const nextResolutionApproved = resolution.approved ?? null
   const nextResolutionDeadlineIso = deadlineAtDate?.toISOString() ?? null
 
@@ -554,6 +521,17 @@ async function processResolution(
     .where(eq(conditionsTable.id, conditionId))
     .limit(1)
   const existingCondition = existingConditionRows[0]
+  const nextResolutionPrice =
+    resolutionPrice == null
+      ? isResolved && existingCondition?.resolved
+        ? (existingCondition.resolution_price ?? null)
+        : null
+      : String(resolutionPrice)
+  const pricesMatch =
+    nextResolutionPrice == null
+      ? existingCondition?.resolution_price == null
+      : existingCondition?.resolution_price != null &&
+        Number(existingCondition.resolution_price) === Number(nextResolutionPrice)
 
   const conditionChanged =
     !existingCondition ||
@@ -562,7 +540,7 @@ async function processResolution(
     (existingCondition.resolution_flagged ?? null) !== resolution.flagged ||
     (existingCondition.resolution_paused ?? null) !== resolution.paused ||
     (existingCondition.resolution_last_update?.toISOString() ?? null) !== lastUpdateAt.toISOString() ||
-    (existingCondition.resolution_price ?? null) !== nextResolutionPrice ||
+    !pricesMatch ||
     (existingCondition.resolution_was_disputed ?? null) !== resolution.wasDisputed ||
     (existingCondition.resolution_approved ?? null) !== nextResolutionApproved ||
     (existingCondition.resolution_deadline_at?.toISOString() ?? null) !== nextResolutionDeadlineIso ||
@@ -820,6 +798,7 @@ async function invalidateEventCaches(eventIds: string[], options: { includeList?
   if (listTagInvalidated) {
     revalidateTag(cacheTags.eventsList, { expire: 0 })
     revalidateTag(cacheTags.homeFeaturedEvents, { expire: 0 })
+    revalidateTag(cacheTags.mainTagCounts, { expire: 0 })
   }
 
   if (uniqueEventIds.length === 0) {

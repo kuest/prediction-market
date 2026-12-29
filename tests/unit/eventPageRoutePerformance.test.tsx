@@ -104,35 +104,36 @@ describe('cold event route loading', () => {
     })
   })
 
-  it('preserves the existing render-time redirect for other settled Up/Down slugs', async () => {
-    const slug = 'previous-round'
-    mocks.getEventRouteBySlug.mockResolvedValue({
-      slug,
-      series_slug: 'btc-up-or-down-15m',
-      status: 'resolved',
-      total_markets_count: 1,
-    })
-    mocks.loadEventPagePublicContentData.mockResolvedValue({ event: { slug, status: 'resolved' } })
-    mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
+  it.each(['previous-round', 'btc-updown-15m-1764540000'])(
+    'redirects any settled Up/Down alias after proxy fallback: %s',
+    async (slug) => {
+      mocks.getEventRouteBySlug.mockResolvedValue({
+        slug,
+        series_slug: 'btc-up-or-down-15m',
+        status: 'resolved',
+        total_markets_count: 1,
+      })
+      mocks.loadEventPagePublicContentData.mockResolvedValue({ event: { slug, status: 'resolved' } })
+      mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
 
-    const { rendering } = await startRendering(slug, slug)
+      const { rendering } = await startRendering(slug, slug)
 
-    await expect(rendering).rejects.toThrow('permanent-redirect')
-    expect(mocks.permanentRedirect).toHaveBeenCalledWith({ href: '/event/' + slug, locale: 'pt' })
-    expect(mocks.loadEventPagePublicContentData).not.toHaveBeenCalled()
-    expect(mocks.loadRuntimeThemeState).not.toHaveBeenCalled()
-    expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
-  })
+      await expect(rendering).rejects.toThrow('permanent-redirect')
+      expect(mocks.permanentRedirect).toHaveBeenCalledWith({ href: '/event/' + slug, locale: 'pt' })
+      expect(mocks.loadEventPagePublicContentData).not.toHaveBeenCalled()
+      expect(mocks.loadRuntimeThemeState).not.toHaveBeenCalled()
+      expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([
-    { status: 'resolved', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
     { status: 'archived', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
     { status: 'active', total_markets_count: 1, series_slug: 'btc-up-or-down-15m' },
     { status: 'resolved', total_markets_count: 2, series_slug: 'btc-up-or-down-15m' },
     { status: 'resolved', total_markets_count: 1, series_slug: 'other-series' },
   ])('renders market pages when the proxy does not confirm a redirect: %j', async (details) => {
     const slug = 'btc-updown-15m-1764540000'
-    const event = { slug, ...details }
+    const event = { slug, ...details, markets: [{ slug }] }
     mocks.getEventRouteBySlug.mockResolvedValue(event)
     mocks.loadEventPagePublicContentData.mockResolvedValue({ event })
     mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
@@ -166,34 +167,70 @@ describe('cold event route loading', () => {
     expect(mocks.redirect).toHaveBeenCalledWith({ href: canonicalPath, locale: 'pt' })
     expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
 
-    // The redirect's Promise.all must also handle later failures from work already started.
-    content.reject(new Error('late-content-failure'))
-    theme.reject(new Error('late-theme-failure'))
-    await flushMicrotasks()
+    if (market) {
+      expect(mocks.loadEventPagePublicContentData).not.toHaveBeenCalled()
+      expect(mocks.loadRuntimeThemeState).not.toHaveBeenCalled()
+    } else {
+      // The redirect's Promise.all must also handle later failures from work already started.
+      content.reject(new Error('late-content-failure'))
+      theme.reject(new Error('late-theme-failure'))
+      await flushMicrotasks()
+    }
   })
 
-  it.each(variants)('starts content and theme for $name while route lookup is pending', async ({ market }) => {
-    const route = deferred<unknown>()
-    mocks.getEventRouteBySlug.mockReturnValue(route.promise)
-    mocks.loadEventPagePublicContentData.mockResolvedValue({
-      event: { slug: 'legacy-match', series_slug: null, is_bookmarked: false },
-      marketContextEnabled: false,
-      seriesEvents: [],
-      liveChartConfig: null,
-    })
+  it.each(variants)(
+    'validates market routes before hydration but keeps event pages parallel: $name',
+    async ({ market }) => {
+      const route = deferred<unknown>()
+      mocks.getEventRouteBySlug.mockReturnValue(route.promise)
+      mocks.loadEventPagePublicContentData.mockResolvedValue({
+        event: { slug: 'legacy-match', series_slug: null, is_bookmarked: false, markets: [{ slug: 'winner' }] },
+        marketContextEnabled: false,
+        seriesEvents: [],
+        liveChartConfig: null,
+      })
+      mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
+
+      const { rendering } = await startRendering(market)
+      await flushMicrotasks()
+
+      expect(mocks.loadEventPagePublicContentData).toHaveBeenCalledTimes(market ? 0 : 1)
+      expect(mocks.loadRuntimeThemeState).toHaveBeenCalledTimes(market ? 0 : 1)
+      expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
+
+      route.resolve({ slug: 'legacy-match' })
+      await rendering
+      expect(mocks.loadEventPagePublicContentData).toHaveBeenCalledWith('legacy-match', 'pt')
+      expect(mocks.loadRuntimeThemeState).toHaveBeenCalledTimes(1)
+      expect(mocks.buildTranslatedEventFaqItems).toHaveBeenCalledTimes(1)
+      expect(mocks.redirect).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects an invalid non-sports market slug before heavy event hydration', async () => {
+    mocks.getEventRouteBySlug.mockResolvedValue({ slug: 'legacy-match', market_exists: false })
+    const { rendering } = await startRendering('fake-market')
+    await expect(rendering).rejects.toThrow('not-found')
+    expect(mocks.getEventRouteBySlug).toHaveBeenCalledWith('legacy-match', 'fake-market')
+    expect(mocks.loadEventPagePublicContentData).not.toHaveBeenCalled()
+    expect(mocks.loadRuntimeThemeState).not.toHaveBeenCalled()
+  })
+
+  it('keeps the fallback for grouped sports markets and validates the hydrated slug', async () => {
+    mocks.getEventRouteBySlug.mockResolvedValue({ slug: 'legacy-match', market_exists: null, sports_section: 'props' })
     mocks.loadRuntimeThemeState.mockResolvedValue({ site: { name: 'Kuest' } })
-
-    const { rendering } = await startRendering(market)
-    await flushMicrotasks()
-
-    expect(mocks.loadEventPagePublicContentData).toHaveBeenCalledWith('legacy-match', 'pt')
-    expect(mocks.loadRuntimeThemeState).toHaveBeenCalledTimes(1)
-    expect(mocks.buildTranslatedEventFaqItems).not.toHaveBeenCalled()
-
-    route.resolve({ slug: 'legacy-match' })
-    await rendering
-    expect(mocks.buildTranslatedEventFaqItems).toHaveBeenCalledTimes(1)
-    expect(mocks.redirect).not.toHaveBeenCalled()
+    mocks.loadEventPagePublicContentData.mockResolvedValue({
+      event: { slug: 'legacy-match', markets: [{ slug: 'winner' }] },
+    })
+    await (
+      await startRendering('winner')
+    ).rendering
+    await expect((await startRendering('fake-market')).rendering).rejects.toThrow('not-found')
+    mocks.loadEventPagePublicContentData.mockResolvedValue({
+      event: { slug: 'legacy-match', markets: [] },
+      isDegraded: true,
+    })
+    await expect((await startRendering('fake-market')).rendering).rejects.toThrow('Failed to validate event market')
   })
 
   it.each(variants)('returns not-found for $name before cold content finishes', async ({ market }) => {

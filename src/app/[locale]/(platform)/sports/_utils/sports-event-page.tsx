@@ -133,11 +133,14 @@ export async function renderSportsVerticalEventPage({
     })
   }
 
-  const [{ data: groupedEvents }, { data: canonicalSportSlug }] = await Promise.all([
+  const [{ data: groupedEvents, error: groupedError }, { data: canonicalSportSlug }] = await Promise.all([
     EventRepository.getSportsEventGroupBySlug(canonicalEventSlug, '', resolvedLocale),
     SportsMenuRepository.resolveCanonicalSlugByAlias(sport),
   ])
 
+  if (groupedError) {
+    throw new Error('Failed to load sports event group')
+  }
   const cardGroups = buildSportsGamesCardGroups(groupedEvents ?? [])
   const targetGroup = cardGroups[0] ?? null
   const targetCard = targetGroup?.primaryCard ?? null
@@ -234,10 +237,13 @@ export async function renderSportsVerticalEventMarketPage({
     })
   }
 
-  const [{ data: groupedEvents }, { data: canonicalSportSlug }] = await Promise.all([
+  const [{ data: groupedEvents, error: groupedError }, { data: canonicalSportSlug }] = await Promise.all([
     EventRepository.getSportsEventGroupBySlug(canonicalEventSlug, '', resolvedLocale),
     SportsMenuRepository.resolveCanonicalSlugByAlias(sport),
   ])
+  if (groupedError) {
+    throw new Error('Failed to load sports event group')
+  }
   const cardGroups = buildSportsGamesCardGroups(groupedEvents ?? [])
   const targetGroup = cardGroups[0] ?? null
   const targetCard = targetGroup?.primaryCard ?? null
@@ -245,6 +251,10 @@ export async function renderSportsVerticalEventMarketPage({
     notFound()
   }
   const allMarkets = mergeSportsGamesCardMarkets(targetGroup.marketViewCards.map((view) => view.card))
+
+  if (!groupedEvents?.some((candidateEvent) => candidateEvent.markets.some((candidate) => candidate.slug === market))) {
+    notFound()
+  }
 
   const resolvedSportSlug = canonicalSportSlug || targetCard.event.sports_sport_slug || sport
   const [{ data: layoutData }, { data: relatedEventsResult }, runtimeTheme, marketContextSettings] = await Promise.all([

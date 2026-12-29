@@ -21,7 +21,11 @@ import {
   toResolutionTimelineOutcome,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/eventResolvedOutcome'
 import { shouldDisplayResolutionTimeline } from '@/app/[locale]/(platform)/event/[slug]/_utils/resolution-timeline-builder'
+import { getRootLocale } from '@/i18n/root-locale'
+import { resolveCryptoCadenceEventPresentation } from '@/lib/crypto-cadence-event'
+import { resolveEventHeaderTaxonomy } from '@/lib/event-header-taxonomy'
 import { compactEventPagePayload } from '@/lib/event-page-payload'
+import { loadPlatformNavigation } from '@/lib/platform-layout-navigation'
 import { cn } from '@/lib/utils'
 
 interface EventContentProps {
@@ -60,7 +64,7 @@ function resolveTimelineOutcome(event: Event, market: Event['markets'][number] |
   return toResolutionTimelineOutcome(resolveEventResolvedOutcomeIndex(event, market))
 }
 
-export default function EventContent({
+export default async function EventContent({
   event: rawEvent,
   faqItems,
   marketContextEnabled,
@@ -69,6 +73,10 @@ export default function EventContent({
   liveChartConfig = null,
 }: EventContentProps) {
   const event = compactEventPagePayload(rawEvent)
+  const locale = await getRootLocale()
+  const taxonomy = resolveCryptoCadenceEventPresentation(event, locale)
+    ? null
+    : resolveEventHeaderTaxonomy({ event, ...(await loadPlatformNavigation(locale)) })
   const singleMarket = event.markets[0]
   const initialMarket = resolveInitialMarket(event, marketSlug)
   const initialOutcome = initialMarket?.outcomes[0] ?? null
@@ -82,7 +90,7 @@ export default function EventContent({
       <div className="grid gap-6 pt-5 pb-20 md:pb-0">
         <div id="event-content-main" className={cn(shouldHideChart ? 'grid gap-2' : 'grid gap-3')}>
           <EventCategoryNote event={event} />
-          <EventHeader event={event} />
+          <EventHeader event={event} taxonomy={taxonomy} />
 
           <div className={cn(shouldHideChart ? 'w-full' : 'min-h-96 w-full')}>
             <EventChartSection event={event} seriesEvents={seriesEvents} liveChartConfig={liveChartConfig} />

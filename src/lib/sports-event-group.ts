@@ -58,6 +58,7 @@ export async function resolveSportsEventGroupPayload(
       event.slug,
       options.userId ?? '',
       locale,
+      options.onLoadError,
     )
     if (error) {
       throw new Error(error)

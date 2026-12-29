@@ -6,8 +6,8 @@ import Image from 'next/image'
 
 import type { PredictionResultsSortOption } from '@/lib/prediction-results-filters'
 
-import { usePlatformNavigationData } from '@/app/[locale]/(platform)/_providers/PlatformNavigationProvider'
 import EventIconImage from '@/components/EventIconImage'
+import { usePlatformSearchNavigation } from '@/hooks/usePlatformSearchNavigation'
 import { useRecentSearchEvents } from '@/hooks/useRecentSearchEvents'
 import { Link } from '@/i18n/navigation'
 import {
@@ -112,7 +112,7 @@ export default function SearchDiscoveryContent({ onNavigate, variant = 'mobile' 
         return t('AI')
     }
   }
-  const { tags } = usePlatformNavigationData()
+  const tags = usePlatformSearchNavigation()
   const { recentEvents, removeRecentSearchEvent } = useRecentSearchEvents()
   const isDesktop = variant === 'desktop'
 

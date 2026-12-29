@@ -11,6 +11,7 @@ import type {
 import type { Market } from '@/types'
 
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
+import { needsLiveMarketPrices } from '@/lib/market-settlement'
 import {
   closeWebSocketWhenReady,
   createWebSocketHeartbeatController,
@@ -54,7 +55,7 @@ function buildTokenMapping(markets: Market[]): TokenMapping {
   const tokenIds: string[] = []
   const tokenIdToConditionId = new Map<string, string>()
 
-  markets.forEach((market) => {
+  markets.filter(needsLiveMarketPrices).forEach((market) => {
     const conditionId = market.condition_id
     if (!conditionId) {
       return

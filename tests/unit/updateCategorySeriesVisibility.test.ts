@@ -27,11 +27,23 @@ describe('category changes and shared series visibility', () => {
   it.each([true, false])('invalidates series when hide_events changes to %s', async (hideEvents) => {
     expect((await updateCategoryAction(1, { hide_events: hideEvents })).success).toBe(true)
     expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.seriesEventsVisibility)
+    expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagCounts)
+    expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.mainTagStructure)
   })
 
   it('keeps shared series warm when only the category note changes', async () => {
     expect((await updateCategoryAction(1, { event_page_note: 'Market information' })).success).toBe(true)
     expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.eventsList)
     expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.seriesEventsVisibility)
+    expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.mainTagStructure)
+    expect(mocks.updateTag).not.toHaveBeenCalledWith(cacheTags.mainTagCounts)
   })
+  it.each([{ is_main_category: true }, { is_hidden: false }])(
+    'invalidates nav structure and counts for %o',
+    async (input) => {
+      expect((await updateCategoryAction(1, input)).success).toBe(true)
+      expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagStructure)
+      expect(mocks.updateTag).toHaveBeenCalledWith(cacheTags.mainTagCounts)
+    },
+  )
 })

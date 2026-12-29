@@ -10,7 +10,7 @@ type PlatformMainTagsResult = Awaited<ReturnType<typeof TagRepository.getMainTag
 
 async function loadCachedPlatformMainTags(locale: SupportedLocale): Promise<PlatformMainTagsResult> {
   'use cache'
-  cacheTag(cacheTags.mainTags(locale))
+  cacheTag(cacheTags.mainTags(locale), cacheTags.mainTagStructure, cacheTags.mainTagCounts)
 
   const result = await TagRepository.getMainTags(locale)
 

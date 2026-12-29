@@ -1,5 +1,7 @@
 import type { Event } from '@/types'
 
+export const EVENT_NOT_FOUND = 'Event not found'
+
 export const PUBLIC_EVENT_PAGE_CACHE_LIFE = {
   stale: 60,
   revalidate: 60,

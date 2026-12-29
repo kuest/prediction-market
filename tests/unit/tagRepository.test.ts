@@ -15,7 +15,19 @@ void mock.module('next/cache', () => ({
 }))
 
 void mock.module('@/lib/db/utils/run-query', () => ({
-  runQuery: (...args: any[]) => mocks.runQuery(...args),
+  runQuery: async (...args: any[]) => {
+    const result = await mocks.runQuery(...args)
+    if (!Array.isArray(result?.data) || !result.data[0]?.tag_slug || !('tag_is_main_category' in result.data[0])) {
+      return result
+    }
+    const grouped = new Map<string, any>()
+    for (const { tag_slug, tag_is_main_category, ...row } of result.data) {
+      const event = grouped.get(row.event_id) ?? { ...row, tag_entries: [] }
+      event.tag_entries.push({ slug: tag_slug, isMainCategory: tag_is_main_category })
+      grouped.set(row.event_id, event)
+    }
+    return { ...result, data: [...grouped.values()] }
+  },
 }))
 
 afterEach(() => {
@@ -69,8 +81,21 @@ describe('tagRepository.getMainTags', () => {
 
     expect(result.error).toBeNull()
     expect(result.data?.map((tag) => tag.slug)).toEqual(['crypto'])
-    expect(mocks.cacheTag).toHaveBeenCalledOnce()
+    expect(mocks.cacheTag).toHaveBeenCalledTimes(2)
     expect(mocks.runQuery).toHaveBeenCalledTimes(4)
+  })
+
+  it('loads localized stable main tabs without touching dynamic counts or their cache', async () => {
+    mocks.runQuery
+      .mockResolvedValueOnce({ data: [{ id: 1, name: 'Crypto', slug: 'crypto' }], error: null })
+      .mockResolvedValueOnce({ data: [{ tag_id: 1, name: 'Cripto' }], error: null })
+    const { TagRepository } = await import('@/lib/db/queries/tag')
+    expect(await TagRepository.getMainTagStructure('pt')).toEqual({
+      data: [{ id: 1, name: 'Cripto', slug: 'crypto' }],
+      error: null,
+    })
+    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
+    expect(mocks.cacheTag.mock.calls).toEqual([['main-tags:structure'], ['main-tag-name:1:pt']])
   })
 
   it('keeps shared subcategories under each matching main category', async () => {
@@ -241,13 +266,6 @@ describe('tagRepository.getMainTags', () => {
       .mockResolvedValueOnce({ data: [], error: null })
       .mockResolvedValueOnce({
         data: [
-          { id: 10, slug: 'stocks' },
-          { id: 11, slug: 'daily' },
-        ],
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: [
           {
             event_id: 'btc-daily',
             event_slug: 'btc-daily',
@@ -265,6 +283,13 @@ describe('tagRepository.getMainTags', () => {
       })
       .mockResolvedValueOnce({
         data: [{ current_timestamp_ms: now.getTime() }],
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { id: 10, slug: 'stocks' },
+          { id: 11, slug: 'daily' },
+        ],
         error: null,
       })
       .mockResolvedValueOnce({
@@ -314,12 +339,12 @@ describe('tagRepository.getMainTags', () => {
         error: null,
       })
       .mockResolvedValueOnce({ data: [], error: null })
-      .mockResolvedValueOnce({ data: null, error: 'Database unavailable' })
       .mockResolvedValueOnce({ data: [], error: null })
       .mockResolvedValueOnce({
         data: [{ current_timestamp_ms: now.getTime() }],
         error: null,
       })
+      .mockResolvedValueOnce({ data: null, error: 'Database unavailable' })
       .mockResolvedValueOnce({
         data: [{ tag_id: 1, name: 'Finanças' }],
         error: null,

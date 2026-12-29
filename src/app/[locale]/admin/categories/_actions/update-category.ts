@@ -99,6 +99,13 @@ export async function updateCategoryAction(
     revalidatePath('/[locale]/event/[slug]', 'page')
     revalidatePath('/[locale]/event/[slug]/[market]', 'page')
     updateTag(cacheTags.adminCategories)
+    const structureChanged = normalizedInput.is_main_category !== undefined || normalizedInput.is_hidden !== undefined
+    if (structureChanged) {
+      updateTag(cacheTags.mainTagStructure)
+    }
+    if (structureChanged || normalizedInput.hide_events !== undefined) {
+      updateTag(cacheTags.mainTagCounts)
+    }
     updateTag(cacheTags.eventsList)
     if (normalizedInput.hide_events !== undefined) {
       updateTag(cacheTags.seriesEventsVisibility)

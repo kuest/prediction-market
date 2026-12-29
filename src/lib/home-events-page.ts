@@ -1,5 +1,6 @@
 import type { SupportedLocale } from '@/i18n/locales'
 import type { EventListSortBy, EventListStatusFilter } from '@/lib/event-list-filters'
+import type { HomeVisibleEventCandidate } from '@/lib/home-events'
 import type { Event } from '@/types'
 
 import { EventRepository } from '@/lib/db/queries/event'
@@ -63,7 +64,7 @@ async function loadHomeEventBatches({
   userId,
 }: LoadHomeEventBatchesOptions) {
   let rawOffset = Math.max(0, offset)
-  const accumulatedEvents = [...initialEvents]
+  const accumulatedEvents: HomeVisibleEventCandidate[] = [...initialEvents]
   let updatedAt = initialUpdatedAt
 
   while (true) {
@@ -71,7 +72,11 @@ async function loadHomeEventBatches({
       data: rawEvents,
       error,
       updatedAt: batchUpdatedAt,
-    } = await EventRepository.listEvents({
+    } = await (
+      skipLivePricing
+        ? EventRepository.listEventCandidates.bind(EventRepository)
+        : EventRepository.listEvents.bind(EventRepository)
+    )({
       tag,
       mainTag,
       search,
@@ -426,7 +431,7 @@ export async function listHomeEventsPage({
     }
   }
 
-  let visibleEvents: Event[] = rawEvents ?? []
+  let visibleEvents: HomeVisibleEventCandidate[] = rawEvents ?? []
 
   if (status !== 'resolved' || hasHomeVisibilityFilters) {
     visibleEvents =
@@ -447,7 +452,7 @@ export async function listHomeEventsPage({
   const initiallyPricedEventIds =
     'initiallyPricedEventIds' in candidatesResult ? candidatesResult.initiallyPricedEventIds : null
   const eventsNeedingPrices = initiallyPricedEventIds
-    ? pageEvents.filter((event) => !initiallyPricedEventIds.has(event.id))
+    ? pageEvents.filter((event) => !initiallyPricedEventIds.has(String(event.id)))
     : []
   if (eventsNeedingPrices.length > 0) {
     const { data: refreshedEvents, error: refreshError } = await EventRepository.getEventsBySlugs(
@@ -474,12 +479,12 @@ export async function listHomeEventsPage({
     // A selected event may have become a draft or hidden since the cached scan.
     // Never restore an ineligible event from that scan if the fresh query omits it.
     pageEvents = pageEvents
-      .filter((event) => initiallyPricedEventIds?.has(event.id) || refreshedById.has(event.id))
-      .map((event) => refreshedById.get(event.id) ?? event)
+      .filter((event) => initiallyPricedEventIds?.has(String(event.id)) || refreshedById.has(String(event.id)))
+      .map((event) => refreshedById.get(String(event.id)) ?? event)
   }
 
   return {
-    data: cardPayload ? pageEvents.map(toHomeEventCard) : pageEvents,
+    data: cardPayload ? (pageEvents as Event[]).map(toHomeEventCard) : (pageEvents as Event[]),
     error: null,
     currentTimestamp: resolvedCurrentTimestamp ?? null,
     hasMore: visibleEvents.length > pageEnd,

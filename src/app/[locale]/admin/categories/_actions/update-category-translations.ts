@@ -72,6 +72,7 @@ export async function updateCategoryTranslationsAction(
 
     for (const locale of SUPPORTED_LOCALES) {
       updateTag(cacheTags.mainTags(locale))
+      updateTag(cacheTags.mainTagName(categoryId, locale))
     }
 
     return {

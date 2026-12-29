@@ -70,6 +70,9 @@ export const events = pgTable(
     title: text().notNull(),
     creator: char({ length: 42 }),
     icon_url: text(),
+    icon_repair_at: timestamp({ withTimezone: true }),
+    icon_repair_attempts: integer().notNull().default(0),
+    icon_repair_reference: text(),
     is_hidden: boolean().notNull().default(false),
     is_polymarket_mirror: boolean().notNull().default(false),
     livestream_url: text(),
@@ -94,6 +97,9 @@ export const events = pgTable(
     resolved_at: timestamp({ withTimezone: true }),
   },
   (table) => ({
+    translationDiscoveryCursorIdx: index('idx_events_translation_discovery_created_id')
+      .on(table.created_at, table.id)
+      .where(sql`${table.status} <> 'resolved' AND ${table.resolved_at} IS NULL`),
     titleSearchIdx: index('idx_events_title_lower_gin_trgm').using(
       'gin',
       sql`LOWER(${table.title}) extensions.gin_trgm_ops`,
@@ -271,6 +277,8 @@ export const markets = pgTable(
     metadata_version: text(),
     metadata_schema: text(),
     icon_url: text(),
+    icon_repair_at: timestamp({ withTimezone: true }),
+    icon_repair_attempts: integer().notNull().default(0),
     is_active: boolean().default(true).notNull(),
     is_resolved: boolean().default(false).notNull(),
     metadata: text(),

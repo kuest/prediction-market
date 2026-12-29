@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
 
 import type { NonDefaultLocale } from '@/i18n/locales'
@@ -18,12 +18,14 @@ import {
   event_translations as eventTranslationsTable,
   events as eventsTable,
   jobs as jobsTable,
+  settings as settingsTable,
   tag_translations as tagTranslationsTable,
   tags as tagsTable,
 } from '@/lib/db/schema'
 import { db } from '@/lib/drizzle'
 import { buildCronJsonResponse, handleCronRoute } from '@/lib/sync/cron-route'
 import { resolveDeterministicTranslation, resolveTranslationSourceFingerprint } from '@/lib/translations/batch'
+import { invalidateEventTranslations } from '@/lib/translations/cache'
 import {
   isNonDefaultLocale,
   parseEventJobPayload,
@@ -37,6 +39,10 @@ const ENQUEUE_TIME_LIMIT_MS = 20_000
 const DETERMINISTIC_TIME_LIMIT_MS = 8_000
 const DETERMINISTIC_SCAN_ROW_LIMIT = 500
 const DISCOVERY_SCAN_PAGE_SIZE = 100
+const DISCOVERY_SCAN_ROW_LIMIT = 500
+const DISCOVERY_CURSOR_GROUP = 'translation_discovery'
+const DISCOVERY_CURSOR_KEYS = ['deterministic', 'event-title', 'tag-name', 'event-rules'] as const
+type DiscoveryCursorKey = (typeof DISCOVERY_CURSOR_KEYS)[number]
 const DISCOVERY_ENQUEUE_TARGET = 120
 const JOB_UPSERT_BATCH_SIZE = 100
 const DEFAULT_MAX_ATTEMPTS = 5
@@ -82,9 +88,15 @@ interface ExistingDiscoveryJobRow {
 }
 
 interface EventSourceRow {
+  cursor: string
   id: string
   title: string
-  rules: string | null
+}
+
+interface EventRulesSourceRow {
+  cursor: string
+  id: string
+  rules: string
 }
 
 interface TagSourceRow {
@@ -120,6 +132,7 @@ interface TranslationMeta {
 
 interface TranslationDiscoveryPage<TSource> {
   rawCount: number
+  lastId: string | null
   sourceRows: TSource[]
 }
 
@@ -132,10 +145,21 @@ interface BuildTranslationJobRowInput<TSource> {
   availableAt: string
 }
 
+interface DiscoveryCursor {
+  key: DiscoveryCursorKey
+  original: string | null
+  after: string | null
+  eventIds: string[] | null
+  scanned: number
+  exhausted: boolean
+}
+
 interface TranslationDiscoveryConfig<TSource> {
-  loadSourcePage: (offset: number) => Promise<TranslationDiscoveryPage<TSource>>
+  cursor: DiscoveryCursor
+  loadSourcePage: (after: string | null, eventIds: string[] | null) => Promise<TranslationDiscoveryPage<TSource>>
   loadTranslationMetaMap: (sourceRows: TSource[], locales: NonDefaultLocale[]) => Promise<Map<string, TranslationMeta>>
   getSourceId: (sourceRow: TSource) => string | number
+  getSourceCursor?: (sourceRow: TSource) => string
   getSourceText: (sourceRow: TSource) => string
   getSourceHash?: (sourceText: string, locale: NonDefaultLocale) => string
   buildJobRow: (input: BuildTranslationJobRowInput<TSource>) => JobUpsertRow
@@ -198,11 +222,15 @@ export async function GET(request: Request) {
       }
 
       const startedAt = Date.now()
+      const targetEventIds = parseTargetEventIds(request.url)
+      const cursors = await loadDiscoveryCursors(targetEventIds)
       if (automaticTranslationsEnabled) {
         stats.completedDeterministicEventTranslations = await syncDeterministicEventTranslations(
           startedAt,
           enabledTranslationLocales,
+          cursors.deterministic,
         )
+        await persistDiscoveryCursor(cursors.deterministic)
       }
       stats.timeLimitReached = isTimeLimitReached(startedAt)
 
@@ -222,7 +250,13 @@ export async function GET(request: Request) {
         providerSignature,
         automaticTranslationsEnabled,
         rulesTranslationsEnabled,
+        cursors,
       )
+      await Promise.all([
+        persistDiscoveryCursor(cursors['event-title']),
+        persistDiscoveryCursor(cursors['tag-name']),
+        persistDiscoveryCursor(cursors['event-rules']),
+      ])
 
       stats.enqueuedEventJobs = discovery.enqueuedEventJobs
       stats.enqueuedTagJobs = discovery.enqueuedTagJobs
@@ -462,25 +496,107 @@ async function upsertDeterministicEventTranslations(rows: DeterministicEventTran
         },
         setWhere: eq(eventTranslationsTable.is_manual, false),
       })
-      .returning({ event_id: eventTranslationsTable.event_id })
+      .returning({ event_id: eventTranslationsTable.event_id, locale: eventTranslationsTable.locale })
 
+    invalidateEventTranslations(affectedRows)
     completed += affectedRows.length
   }
 
   return completed
 }
 
-async function syncDeterministicEventTranslations(startedAtMs: number, locales: NonDefaultLocale[]) {
-  let completed = 0
-  let offset = 0
+function parseTargetEventIds(url: string): string[] | null {
+  const raw = new URL(url).searchParams.get('event_ids')
+  if (!raw) {
+    return null
+  }
+  return [...new Set(raw.split(',').filter((id) => /^[A-Za-z0-9]{26}$/.test(id)))].slice(0, 100)
+}
 
-  while (!isDeterministicLimitReached(startedAtMs, offset)) {
-    const page = await loadEventSourcePage(offset)
+async function loadDiscoveryCursors(eventIds: string[] | null): Promise<Record<DiscoveryCursorKey, DiscoveryCursor>> {
+  const rows =
+    eventIds === null
+      ? await db
+          .select({ key: settingsTable.key, value: settingsTable.value })
+          .from(settingsTable)
+          .where(
+            and(
+              eq(settingsTable.group, DISCOVERY_CURSOR_GROUP),
+              inArray(settingsTable.key, [...DISCOVERY_CURSOR_KEYS]),
+            ),
+          )
+      : []
+  const values = new Map(rows.map((row) => [row.key, row.value]))
+  return Object.fromEntries(
+    DISCOVERY_CURSOR_KEYS.map((key) => [
+      key,
+      {
+        key,
+        original: values.get(key) ?? null,
+        after:
+          key === 'tag-name' ? values.get(key) || null : decodeEventCursor(values.get(key)) ? values.get(key)! : null,
+        eventIds,
+        scanned: 0,
+        exhausted: key === 'tag-name' && eventIds !== null,
+      },
+    ]),
+  ) as Record<DiscoveryCursorKey, DiscoveryCursor>
+}
+
+async function persistDiscoveryCursor(cursor: DiscoveryCursor) {
+  const value = cursor.after ?? ''
+  if (cursor.eventIds !== null || value === (cursor.original ?? '')) {
+    return
+  }
+
+  if (cursor.original === null) {
+    await db
+      .insert(settingsTable)
+      .values({ group: DISCOVERY_CURSOR_GROUP, key: cursor.key, value })
+      .onConflictDoNothing({ target: [settingsTable.group, settingsTable.key] })
+    return
+  }
+
+  await db
+    .update(settingsTable)
+    .set({ value })
+    .where(
+      and(
+        eq(settingsTable.group, DISCOVERY_CURSOR_GROUP),
+        eq(settingsTable.key, cursor.key),
+        eq(settingsTable.value, cursor.original),
+      ),
+    )
+}
+
+function advanceDiscoveryCursor(cursor: DiscoveryCursor, page: TranslationDiscoveryPage<unknown>) {
+  if (page.rawCount < DISCOVERY_SCAN_PAGE_SIZE) {
+    cursor.after = null
+    cursor.exhausted = true
+  } else {
+    cursor.after = page.lastId
+  }
+}
+
+async function syncDeterministicEventTranslations(
+  startedAtMs: number,
+  locales: NonDefaultLocale[],
+  cursor: DiscoveryCursor,
+) {
+  let completed = 0
+
+  while (!cursor.exhausted && !isDeterministicLimitReached(startedAtMs, cursor.scanned)) {
+    const page = await loadEventSourcePage(cursor.after, cursor.eventIds)
+    cursor.scanned += page.rawCount
     if (page.rawCount === 0) {
+      advanceDiscoveryCursor(cursor, page)
       break
     }
 
-    const metaMap = await loadEventTranslationMetaMap(page.sourceRows, locales)
+    const metaMap =
+      page.sourceRows.length > 0
+        ? await loadEventTranslationMetaMap(page.sourceRows, locales)
+        : new Map<string, TranslationMeta>()
     const rows: DeterministicEventTranslationRow[] = []
 
     for (const sourceRow of page.sourceRows) {
@@ -518,10 +634,7 @@ async function syncDeterministicEventTranslations(startedAtMs: number, locales: 
 
     completed += await upsertDeterministicEventTranslations(rows)
 
-    if (page.rawCount < DISCOVERY_SCAN_PAGE_SIZE) {
-      break
-    }
-    offset += page.rawCount
+    advanceDiscoveryCursor(cursor, page)
   }
 
   return completed
@@ -532,11 +645,14 @@ async function enqueueEventDiscoveryJobs(
   maxJobs: number,
   locales: NonDefaultLocale[],
   providerSignature: string,
+  cursor: DiscoveryCursor,
 ): Promise<number> {
   return enqueueTranslationDiscoveryJobs(startedAtMs, maxJobs, locales, providerSignature, {
+    cursor,
     loadSourcePage: loadEventSourcePage,
     loadTranslationMetaMap: loadEventTranslationMetaMap,
     getSourceId: (sourceRow) => sourceRow.id,
+    getSourceCursor: (sourceRow) => sourceRow.cursor,
     getSourceText: (sourceRow) => sourceRow.title,
     getSourceHash: (sourceText, locale) =>
       buildSourceHash(
@@ -555,8 +671,10 @@ async function enqueueTagDiscoveryJobs(
   maxJobs: number,
   locales: NonDefaultLocale[],
   providerSignature: string,
+  cursor: DiscoveryCursor,
 ): Promise<number> {
   return enqueueTranslationDiscoveryJobs(startedAtMs, maxJobs, locales, providerSignature, {
+    cursor,
     loadSourcePage: loadTagSourcePage,
     loadTranslationMetaMap: loadTagTranslationMetaMap,
     getSourceId: (sourceRow) => sourceRow.id,
@@ -570,12 +688,15 @@ async function enqueueEventRulesDiscoveryJobs(
   maxJobs: number,
   locales: NonDefaultLocale[],
   providerSignature: string,
+  cursor: DiscoveryCursor,
 ): Promise<number> {
   return enqueueTranslationDiscoveryJobs(startedAtMs, maxJobs, locales, providerSignature, {
+    cursor,
     loadSourcePage: loadEventRulesSourcePage,
     loadTranslationMetaMap: loadEventRulesTranslationMetaMap,
     getSourceId: (sourceRow) => sourceRow.id,
-    getSourceText: (sourceRow) => sourceRow.rules ?? '',
+    getSourceCursor: (sourceRow) => sourceRow.cursor,
+    getSourceText: (sourceRow) => sourceRow.rules,
     buildJobRow: buildEventRulesTranslationJobRow,
   })
 }
@@ -591,12 +712,19 @@ async function enqueueTranslationDiscoveryJobs<TSource>(
     return 0
   }
 
-  let offset = 0
   let enqueued = 0
+  const { cursor } = config
 
-  while (enqueued < maxJobs && !isTimeLimitReached(startedAtMs)) {
-    const page = await config.loadSourcePage(offset)
+  while (
+    enqueued < maxJobs &&
+    !cursor.exhausted &&
+    cursor.scanned < DISCOVERY_SCAN_ROW_LIMIT &&
+    !isTimeLimitReached(startedAtMs)
+  ) {
+    const page = await config.loadSourcePage(cursor.after, cursor.eventIds)
+    cursor.scanned += page.rawCount
     if (page.rawCount === 0) {
+      advanceDiscoveryCursor(cursor, page)
       break
     }
 
@@ -605,15 +733,23 @@ async function enqueueTranslationDiscoveryJobs<TSource>(
       const availableAt = new Date().toISOString()
       const rowsToUpsert: JobUpsertRow[] = []
       let reachedJobLimit = false
+      let lastCompletedId = cursor.after
+
+      async function flushJobs() {
+        if (rowsToUpsert.length > 0) {
+          enqueued += await upsertJobs(rowsToUpsert.splice(0))
+        }
+      }
 
       for (const sourceRow of page.sourceRows) {
-        if (reachedJobLimit) {
+        if (reachedJobLimit || isTimeLimitReached(startedAtMs)) {
+          reachedJobLimit = true
           break
         }
 
         const sourceText = config.getSourceText(sourceRow)
         for (const locale of locales) {
-          if (enqueued + rowsToUpsert.length >= maxJobs) {
+          if (enqueued >= maxJobs) {
             reachedJobLimit = true
             break
           }
@@ -635,54 +771,105 @@ async function enqueueTranslationDiscoveryJobs<TSource>(
               availableAt,
             }),
           )
+          if (rowsToUpsert.length >= Math.min(JOB_UPSERT_BATCH_SIZE, maxJobs - enqueued)) {
+            await flushJobs()
+          }
+        }
+        if (!reachedJobLimit) {
+          lastCompletedId = config.getSourceCursor?.(sourceRow) ?? String(config.getSourceId(sourceRow))
         }
       }
 
-      if (rowsToUpsert.length > 0) {
-        enqueued += await upsertJobs(rowsToUpsert)
+      await flushJobs()
+
+      if (reachedJobLimit) {
+        cursor.after = lastCompletedId
+        break
       }
     }
 
-    if (page.rawCount < DISCOVERY_SCAN_PAGE_SIZE) {
-      break
-    }
-
-    offset += page.rawCount
+    advanceDiscoveryCursor(cursor, page)
   }
 
   return enqueued
 }
 
-async function loadEventSourcePage(offset: number): Promise<TranslationDiscoveryPage<EventSourceRow>> {
+function encodeEventCursor(row: { createdAt: string; id: string }) {
+  return JSON.stringify([row.createdAt, row.id])
+}
+
+function decodeEventCursor(value: string | null | undefined): [string, string] | null {
+  if (!value?.startsWith('[')) {
+    return null
+  }
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      Number.isFinite(Date.parse(parsed[0])) &&
+      typeof parsed[1] === 'string' &&
+      /^[A-Za-z0-9]{26}$/.test(parsed[1])
+    ) {
+      return [parsed[0], parsed[1]]
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function buildEventDiscoveryCursorCondition(after: string | null) {
+  const cursor = decodeEventCursor(after)
+  return cursor
+    ? sql`(${eventsTable.created_at}, ${eventsTable.id}) > (${cursor[0]}::timestamptz, ${cursor[1]}::char(26))`
+    : undefined
+}
+
+async function loadEventSourcePage(
+  after: string | null,
+  eventIds: string[] | null,
+): Promise<TranslationDiscoveryPage<EventSourceRow>> {
   const events = await db
     .select({
       id: eventsTable.id,
+      createdAt: sql<string>`${eventsTable.created_at}::text`,
       title: eventsTable.title,
-      rules: eventsTable.rules,
     })
     .from(eventsTable)
-    .where(and(ne(eventsTable.status, 'resolved'), isNull(eventsTable.resolved_at)))
-    .orderBy(asc(eventsTable.id))
-    .offset(offset)
+    .where(
+      and(
+        ne(eventsTable.status, 'resolved'),
+        isNull(eventsTable.resolved_at),
+        buildEventDiscoveryCursorCondition(after),
+        eventIds === null ? undefined : inArray(eventsTable.id, eventIds),
+      ),
+    )
+    .orderBy(asc(eventsTable.created_at), asc(eventsTable.id))
     .limit(DISCOVERY_SCAN_PAGE_SIZE)
 
   return {
     rawCount: events.length,
-    sourceRows: (events as EventSourceRow[])
+    lastId: events.length ? encodeEventCursor(events.at(-1)!) : null,
+    sourceRows: events
       .map((row) => ({
+        cursor: encodeEventCursor(row),
         id: row.id,
         title: typeof row.title === 'string' ? row.title.trim() : '',
-        rules: typeof row.rules === 'string' ? row.rules.trim() : null,
       }))
       .filter((row) => row.title.length > 0),
   }
 }
 
-async function loadEventRulesSourcePage(offset: number): Promise<TranslationDiscoveryPage<EventSourceRow>> {
+async function loadEventRulesSourcePage(
+  after: string | null,
+  eventIds: string[] | null,
+): Promise<TranslationDiscoveryPage<EventRulesSourceRow>> {
   const events = await db
     .select({
       id: eventsTable.id,
-      title: eventsTable.title,
+      createdAt: sql<string>`${eventsTable.created_at}::text`,
       rules: eventsTable.rules,
     })
     .from(eventsTable)
@@ -691,42 +878,42 @@ async function loadEventRulesSourcePage(offset: number): Promise<TranslationDisc
         ne(eventsTable.status, 'resolved'),
         isNull(eventsTable.resolved_at),
         sql`NULLIF(TRIM(COALESCE(${eventsTable.rules}, '')), '') IS NOT NULL`,
+        buildEventDiscoveryCursorCondition(after),
+        eventIds === null ? undefined : inArray(eventsTable.id, eventIds),
       ),
     )
-    .orderBy(asc(eventsTable.id))
-    .offset(offset)
+    .orderBy(asc(eventsTable.created_at), asc(eventsTable.id))
     .limit(DISCOVERY_SCAN_PAGE_SIZE)
 
   return {
     rawCount: events.length,
-    sourceRows: (events as EventSourceRow[])
+    lastId: events.length ? encodeEventCursor(events.at(-1)!) : null,
+    sourceRows: events
       .map((row) => ({
+        cursor: encodeEventCursor(row),
         id: row.id,
-        title: typeof row.title === 'string' ? row.title.trim() : '',
-        rules: typeof row.rules === 'string' ? row.rules.trim() : null,
+        rules: typeof row.rules === 'string' ? row.rules.trim() : '',
       }))
       .filter((row) => Boolean(row.rules)),
   }
 }
 
-async function loadTagSourcePage(offset: number): Promise<TranslationDiscoveryPage<TagSourceRow>> {
+async function loadTagSourcePage(after: string | null): Promise<TranslationDiscoveryPage<TagSourceRow>> {
   const tags = await db
     .select({
       id: tagsTable.id,
       name: tagsTable.name,
     })
     .from(tagsTable)
+    .where(after && /^\d+$/.test(after) ? gt(tagsTable.id, Number(after)) : undefined)
     .orderBy(asc(tagsTable.id))
-    .offset(offset)
     .limit(DISCOVERY_SCAN_PAGE_SIZE)
 
   return {
     rawCount: tags.length,
-    sourceRows: (tags as TagSourceRow[])
-      .map((row) => ({
-        id: row.id,
-        name: typeof row.name === 'string' ? row.name.trim() : '',
-      }))
+    lastId: tags.length > 0 ? String(tags.at(-1)!.id) : null,
+    sourceRows: tags
+      .map((row) => ({ id: row.id, name: typeof row.name === 'string' ? row.name.trim() : '' }))
       .filter((row) => row.name.length > 0),
   }
 }
@@ -760,7 +947,7 @@ function buildEventRulesTranslationMetaMap(rows: EventRulesTranslationMetaRow[])
   return map
 }
 
-async function loadEventRulesTranslationMetaMap(sourceRows: EventSourceRow[], locales: NonDefaultLocale[]) {
+async function loadEventRulesTranslationMetaMap(sourceRows: EventRulesSourceRow[], locales: NonDefaultLocale[]) {
   const eventIds = sourceRows.map((row) => row.id)
   const translationRows = await db
     .select({
@@ -824,14 +1011,14 @@ function buildEventRulesTranslationJobRow({
   sourceHash,
   providerSignature,
   availableAt,
-}: BuildTranslationJobRowInput<EventSourceRow>): JobUpsertRow {
+}: BuildTranslationJobRowInput<EventRulesSourceRow>): JobUpsertRow {
   return {
     job_type: EVENT_RULES_TRANSLATION_JOB_TYPE,
     dedupe_key: dedupeKey,
     payload: {
       event_id: sourceRow.id,
       locale,
-      source_rules: sourceRow.rules ?? '',
+      source_rules: sourceRow.rules,
       source_hash: sourceHash,
       provider_signature: providerSignature,
     },
@@ -877,26 +1064,47 @@ async function enqueueMissingOrOutdatedTranslationJobs(
   providerSignature: string,
   automaticTranslationsEnabled: boolean,
   rulesTranslationsEnabled: boolean,
+  cursors: Record<DiscoveryCursorKey, DiscoveryCursor>,
 ) {
-  const enabledTypes = (automaticTranslationsEnabled ? 2 : 0) + (rulesTranslationsEnabled ? 1 : 0)
+  const discoverTags = automaticTranslationsEnabled && !cursors['tag-name'].exhausted
+  const enabledTypes =
+    (automaticTranslationsEnabled ? 1 : 0) + (discoverTags ? 1 : 0) + (rulesTranslationsEnabled ? 1 : 0)
   const perTypeTarget = Math.max(1, Math.floor(DISCOVERY_ENQUEUE_TARGET / Math.max(1, enabledTypes)))
   let enqueuedEventJobs = automaticTranslationsEnabled
-    ? await enqueueEventDiscoveryJobs(startedAtMs, perTypeTarget, locales, providerSignature)
+    ? await enqueueEventDiscoveryJobs(startedAtMs, perTypeTarget, locales, providerSignature, cursors['event-title'])
     : 0
-  let enqueuedTagJobs = automaticTranslationsEnabled
-    ? await enqueueTagDiscoveryJobs(startedAtMs, perTypeTarget, locales, providerSignature)
+  let enqueuedTagJobs = discoverTags
+    ? await enqueueTagDiscoveryJobs(startedAtMs, perTypeTarget, locales, providerSignature, cursors['tag-name'])
     : 0
   let enqueuedEventRulesJobs = rulesTranslationsEnabled
-    ? await enqueueEventRulesDiscoveryJobs(startedAtMs, perTypeTarget, locales, providerSignature)
+    ? await enqueueEventRulesDiscoveryJobs(
+        startedAtMs,
+        perTypeTarget,
+        locales,
+        providerSignature,
+        cursors['event-rules'],
+      )
     : 0
   let remainingCapacity = DISCOVERY_ENQUEUE_TARGET - enqueuedEventJobs - enqueuedTagJobs - enqueuedEventRulesJobs
 
   if (remainingCapacity > 0 && automaticTranslationsEnabled && !isTimeLimitReached(startedAtMs)) {
-    enqueuedEventJobs += await enqueueEventDiscoveryJobs(startedAtMs, remainingCapacity, locales, providerSignature)
+    enqueuedEventJobs += await enqueueEventDiscoveryJobs(
+      startedAtMs,
+      remainingCapacity,
+      locales,
+      providerSignature,
+      cursors['event-title'],
+    )
     remainingCapacity = DISCOVERY_ENQUEUE_TARGET - enqueuedEventJobs - enqueuedTagJobs - enqueuedEventRulesJobs
   }
-  if (remainingCapacity > 0 && automaticTranslationsEnabled && !isTimeLimitReached(startedAtMs)) {
-    enqueuedTagJobs += await enqueueTagDiscoveryJobs(startedAtMs, remainingCapacity, locales, providerSignature)
+  if (remainingCapacity > 0 && discoverTags && !isTimeLimitReached(startedAtMs)) {
+    enqueuedTagJobs += await enqueueTagDiscoveryJobs(
+      startedAtMs,
+      remainingCapacity,
+      locales,
+      providerSignature,
+      cursors['tag-name'],
+    )
     remainingCapacity = DISCOVERY_ENQUEUE_TARGET - enqueuedEventJobs - enqueuedTagJobs - enqueuedEventRulesJobs
   }
   if (remainingCapacity > 0 && rulesTranslationsEnabled && !isTimeLimitReached(startedAtMs)) {
@@ -905,6 +1113,7 @@ async function enqueueMissingOrOutdatedTranslationJobs(
       remainingCapacity,
       locales,
       providerSignature,
+      cursors['event-rules'],
     )
   }
 

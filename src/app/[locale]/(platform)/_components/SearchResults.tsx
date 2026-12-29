@@ -5,12 +5,12 @@ import { useExtracted } from 'next-intl'
 
 import type { Event, PublicProfile, SearchLoadingStates, SearchResultItems } from '@/types'
 
-import { usePlatformNavigationData } from '@/app/[locale]/(platform)/_providers/PlatformNavigationProvider'
 import EventIconImage from '@/components/EventIconImage'
 import ProfileLink from '@/components/ProfileLink'
 import { buttonVariants } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
+import { usePlatformSearchNavigation } from '@/hooks/usePlatformSearchNavigation'
 import { saveRecentSearchEvent } from '@/hooks/useRecentSearchEvents'
 import { Link } from '@/i18n/navigation'
 import { resolveEventPagePath } from '@/lib/events-routing'
@@ -119,7 +119,7 @@ interface EventResultsProps {
 
 function EventResults({ events, query, isLoading, onHrefNavigate, onResultClick }: EventResultsProps) {
   const t = useExtracted()
-  const { tags } = usePlatformNavigationData()
+  const tags = usePlatformSearchNavigation()
   const categories = buildSearchCategoryMatches(tags, query)
   const allResultsHref = resolvePredictionResultsHref(query, categories) as Route | null
   const visibleEvents = events.slice(0, EVENT_RESULTS_DROPDOWN_LIMIT)

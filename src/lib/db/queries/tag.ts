@@ -339,10 +339,10 @@ async function getVisibleActiveEventCountsByTagSlugs(tagSlugs: string[]): Promis
   }
 }
 
-async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResult> {
+async function getCachedMainTagBaseData() {
   'use cache'
   cacheLife({ stale: 300, revalidate: 300, expire: 3_600 })
-  cacheTag(cacheTags.mainTags(locale))
+  cacheTag(cacheTags.mainTagStructure, cacheTags.mainTagCounts)
 
   const { data: mainTagsResult, error } = await runQuery(async () => {
     const result = await db
@@ -366,7 +366,13 @@ async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResul
 
   if (error || !mainTagsResult) {
     const errorMessage = typeof error === 'string' ? error : 'Unknown error'
-    return { data: null, error: errorMessage, globalChilds: [] }
+    return {
+      mainVisibleTags: [],
+      subcategoriesResult: [],
+      subcategoryEventCounts: new Map<string, number>(),
+      mainCategoryEventCounts: new Map<string, number>(),
+      error: errorMessage,
+    }
   }
 
   const mainVisibleTags = mainTagsResult
@@ -394,10 +400,123 @@ async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResul
   })
 
   if (viewError || !subcategoriesResult) {
-    const tagsWithChilds = mainVisibleTags.map((tag: any) => ({ ...tag, childs: [] }))
     const errorMessage = typeof viewError === 'string' ? viewError : 'Unknown error'
-    return { data: tagsWithChilds, error: errorMessage, globalChilds: [] }
+    return {
+      mainVisibleTags,
+      subcategoriesResult: [],
+      subcategoryEventCounts: new Map<string, number>(),
+      mainCategoryEventCounts: new Map<string, number>(),
+      error: errorMessage,
+    }
   }
+
+  const visibleMainEventTags = alias(event_tags, 'visible_main_event_tags')
+  const visibleMainTags = alias(tags, 'visible_main_tags')
+
+  const { data: visibleEventTagRows } = await runQuery(async () => {
+    const result = await db
+      .select({
+        event_id: events.id,
+        event_slug: events.slug,
+        event_status: events.status,
+        series_recurrence: events.series_recurrence,
+        series_slug: events.series_slug,
+        end_date: events.end_date,
+        created_at: events.created_at,
+        updated_at: events.updated_at,
+        tag_entries: sql<
+          Array<{ slug: string; isMainCategory: boolean }>
+        >`json_agg(json_build_object('slug', ${tags.slug}, 'isMainCategory', ${tags.is_main_category}))`,
+      })
+      .from(events)
+      .innerJoin(event_tags, eq(event_tags.event_id, events.id))
+      .innerJoin(tags, eq(event_tags.tag_id, tags.id))
+      .where(
+        and(
+          eq(events.status, 'active'),
+          eq(events.is_hidden, false),
+          eq(tags.is_hidden, false),
+          buildPublicEventListVisibilityCondition(events.id),
+          exists(
+            db
+              .select({ id: visibleMainEventTags.event_id })
+              .from(visibleMainEventTags)
+              .innerJoin(visibleMainTags, eq(visibleMainEventTags.tag_id, visibleMainTags.id))
+              .where(
+                and(
+                  eq(visibleMainEventTags.event_id, events.id),
+                  inArray(visibleMainTags.slug, mainSlugs),
+                  eq(visibleMainTags.is_main_category, true),
+                  eq(visibleMainTags.is_hidden, false),
+                ),
+              ),
+          ),
+        ),
+      )
+      .groupBy(events.id)
+
+    return { data: result, error: null }
+  })
+
+  const sidebarCountEvents = (visibleEventTagRows ?? []).map((row) => ({
+    ...createSidebarCountEventCandidate({
+      ...row,
+      event_status: row.event_status as SidebarCountEventCandidate['status'],
+    }),
+    tags: row.tag_entries,
+  }))
+  const currentTimestamp = await getCurrentTimestampMs()
+  const visibleSidebarCountEvents = filterHomeEvents(sidebarCountEvents, { currentTimestamp })
+
+  const subcategoryEventCounts = new Map<string, number>()
+  const mainCategoryEventCounts = new Map<string, number>()
+
+  const mainSlugSet = new Set(mainSlugs)
+
+  for (const event of visibleSidebarCountEvents) {
+    const mainTagsForEvent = new Set(
+      event.tags.filter((tag) => tag.isMainCategory && mainSlugSet.has(tag.slug)).map((tag) => tag.slug),
+    )
+    const subTagsForEvent = new Set(
+      event.tags
+        .filter((tag) => !tag.isMainCategory && !mainSlugSet.has(tag.slug) && !EXCLUDED_SUB_SLUGS.has(tag.slug))
+        .map((tag) => tag.slug),
+    )
+
+    for (const mainSlug of mainTagsForEvent) {
+      mainCategoryEventCounts.set(mainSlug, (mainCategoryEventCounts.get(mainSlug) ?? 0) + 1)
+
+      const resolvedSubTagsForEvent = new Set(subTagsForEvent)
+      const cadenceRouteSlug = resolveCryptoCadenceRouteSlug(event)
+      if (mainSlug === 'crypto' && cadenceRouteSlug) {
+        resolvedSubTagsForEvent.add(cadenceRouteSlug)
+      }
+
+      for (const subSlug of resolvedSubTagsForEvent) {
+        const key = `${mainSlug}::${subSlug}`
+        subcategoryEventCounts.set(key, (subcategoryEventCounts.get(key) ?? 0) + 1)
+      }
+    }
+  }
+
+  return { mainVisibleTags, subcategoriesResult, subcategoryEventCounts, mainCategoryEventCounts, error: null }
+}
+
+async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResult> {
+  'use cache'
+  cacheTag(cacheTags.mainTags(locale))
+
+  const { mainVisibleTags, subcategoriesResult, subcategoryEventCounts, mainCategoryEventCounts, error } =
+    await getCachedMainTagBaseData()
+  if (error) {
+    return {
+      data: mainVisibleTags.length > 0 ? mainVisibleTags.map((tag) => ({ ...tag, childs: [] })) : null,
+      error,
+      globalChilds: [],
+    }
+  }
+  const mainSlugs = mainVisibleTags.map((tag) => tag.slug)
+  const mainSlugSet = new Set(mainSlugs)
 
   const configuredSidebarTagSlugs = locale === DEFAULT_LOCALE ? [] : Array.from(getCategorySidebarConfiguredTagSlugs())
   const { data: configuredSidebarTags, error: configuredSidebarTagsError } =
@@ -416,85 +535,6 @@ async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResul
         })
 
   const configuredSidebarTagRecords = configuredSidebarTagsError ? [] : (configuredSidebarTags ?? [])
-
-  const visibleMainEventTags = alias(event_tags, 'visible_main_event_tags')
-  const visibleMainTags = alias(tags, 'visible_main_tags')
-
-  const { data: visibleEventTagRows } = await runQuery(async () => {
-    const result = await db
-      .select({
-        event_id: events.id,
-        event_slug: events.slug,
-        event_status: events.status,
-        series_recurrence: events.series_recurrence,
-        series_slug: events.series_slug,
-        end_date: events.end_date,
-        created_at: events.created_at,
-        updated_at: events.updated_at,
-        tag_slug: tags.slug,
-        tag_is_main_category: tags.is_main_category,
-      })
-      .from(events)
-      .innerJoin(event_tags, eq(event_tags.event_id, events.id))
-      .innerJoin(tags, eq(event_tags.tag_id, tags.id))
-      .where(
-        and(
-          eq(events.status, 'active'),
-          eq(events.is_hidden, false),
-          eq(tags.is_hidden, false),
-          buildPublicEventListVisibilityCondition(events.id),
-          exists(
-            db
-              .select()
-              .from(visibleMainEventTags)
-              .innerJoin(visibleMainTags, eq(visibleMainEventTags.tag_id, visibleMainTags.id))
-              .where(
-                and(
-                  eq(visibleMainEventTags.event_id, events.id),
-                  inArray(visibleMainTags.slug, mainSlugs),
-                  eq(visibleMainTags.is_main_category, true),
-                  eq(visibleMainTags.is_hidden, false),
-                ),
-              ),
-          ),
-        ),
-      )
-
-    return { data: result, error: null }
-  })
-
-  const sidebarCountEventsById = new Map<string, SidebarCountEventCandidate>()
-
-  for (const row of visibleEventTagRows ?? []) {
-    const eventId = row.event_id
-    const existing: SidebarCountEventCandidate =
-      sidebarCountEventsById.get(eventId) ??
-      createSidebarCountEventCandidate({
-        event_id: row.event_id,
-        event_slug: row.event_slug,
-        event_status: row.event_status as SidebarCountEventCandidate['status'],
-        series_recurrence: row.series_recurrence,
-        series_slug: row.series_slug,
-        end_date: row.end_date,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-      })
-
-    existing.tags.push({
-      slug: row.tag_slug,
-      isMainCategory: Boolean(row.tag_is_main_category),
-    })
-
-    sidebarCountEventsById.set(eventId, existing)
-  }
-
-  const currentTimestamp = await getCurrentTimestampMs()
-  const visibleSidebarCountEvents = filterHomeEvents(Array.from(sidebarCountEventsById.values()), {
-    currentTimestamp,
-  })
-
-  const subcategoryEventCounts = new Map<string, number>()
-  const mainCategoryEventCounts = new Map<string, number>()
 
   const translationTagIds = new Set<number>()
   for (const tag of mainVisibleTags) {
@@ -541,34 +581,6 @@ async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResul
 
   const grouped = new Map<string, { name: string; slug: string; count: number }[]>()
   const globalCounts = new Map<string, { name: string; slug: string; count: number }>()
-
-  const mainSlugSet = new Set(mainSlugs)
-
-  for (const event of visibleSidebarCountEvents) {
-    const mainTagsForEvent = new Set(
-      event.tags.filter((tag) => tag.isMainCategory && mainSlugSet.has(tag.slug)).map((tag) => tag.slug),
-    )
-    const subTagsForEvent = new Set(
-      event.tags
-        .filter((tag) => !tag.isMainCategory && !mainSlugSet.has(tag.slug) && !EXCLUDED_SUB_SLUGS.has(tag.slug))
-        .map((tag) => tag.slug),
-    )
-
-    for (const mainSlug of mainTagsForEvent) {
-      mainCategoryEventCounts.set(mainSlug, (mainCategoryEventCounts.get(mainSlug) ?? 0) + 1)
-
-      const resolvedSubTagsForEvent = new Set(subTagsForEvent)
-      const cadenceRouteSlug = resolveCryptoCadenceRouteSlug(event)
-      if (mainSlug === 'crypto' && cadenceRouteSlug) {
-        resolvedSubTagsForEvent.add(cadenceRouteSlug)
-      }
-
-      for (const subSlug of resolvedSubTagsForEvent) {
-        const key = `${mainSlug}::${subSlug}`
-        subcategoryEventCounts.set(key, (subcategoryEventCounts.get(key) ?? 0) + 1)
-      }
-    }
-  }
 
   for (const subtag of subcategoriesResult) {
     if (
@@ -664,7 +676,63 @@ async function getCachedMainTags(locale: SupportedLocale): Promise<MainTagsResul
   return { data: enhanced, error: null, globalChilds }
 }
 
+async function getCachedMainTagStructureRows() {
+  'use cache'
+  cacheTag(cacheTags.mainTagStructure)
+  const result = await runQuery(async () => {
+    const data = await db
+      .select({ id: tags.id, name: tags.name, slug: tags.slug })
+      .from(tags)
+      .where(and(eq(tags.is_main_category, true), eq(tags.is_hidden, false)))
+      .orderBy(asc(tags.display_order), asc(tags.name))
+    return { data, error: null }
+  })
+  if (result.error) {
+    cacheLife({ stale: 300, revalidate: 300, expire: 3_600 })
+  } else {
+    cacheLife('max')
+  }
+  return result
+}
+
+async function getCachedMainTagStructure(locale: SupportedLocale): Promise<{
+  data: Array<Pick<TagWithChilds, 'id' | 'name' | 'slug'>> | null
+  error: string | null
+}> {
+  'use cache'
+
+  const { data: rows, error: queryError } = await getCachedMainTagStructureRows()
+  const { data: localizedNames, error: translationError } =
+    rows && !queryError
+      ? await getLocalizedNamesByTagId(
+          rows.map((row) => row.id),
+          locale,
+        )
+      : { data: new Map<number, string>(), error: queryError }
+  const error = queryError ?? translationError
+  if (rows && rows.length > 0 && rows.length <= 120 && locale !== DEFAULT_LOCALE) {
+    cacheTag(...rows.map((row) => cacheTags.mainTagName(row.id, locale)))
+  }
+
+  if (error || (rows?.length ?? 0) > 120) {
+    cacheLife({ stale: 300, revalidate: 300, expire: 3_600 })
+  } else {
+    cacheLife('max')
+  }
+  return {
+    data: rows?.map((row) => ({ ...row, name: localizedNames.get(row.id) ?? row.name })) ?? null,
+    error,
+  }
+}
+
 export const TagRepository = {
+  async getMainTagStructure(locale: SupportedLocale = DEFAULT_LOCALE) {
+    if (!hasDatabaseEnv()) {
+      return { data: null, error: 'Database env vars are not configured.' }
+    }
+    return getCachedMainTagStructure(locale)
+  },
+
   async getMainTags(locale: SupportedLocale = DEFAULT_LOCALE): Promise<MainTagsResult> {
     // An env-less image build must not seed the runtime cache with an empty menu.
     if (!hasDatabaseEnv()) {

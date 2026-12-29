@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 
 import { NextIntlClientProvider } from 'next-intl'
+import { getMessages } from 'next-intl/server'
 import { cacheLife, cacheTag } from 'next/cache'
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
@@ -16,6 +17,7 @@ import PwaInstallStateSync from '@/components/PwaInstallStateSync'
 import PwaServiceWorker from '@/components/PwaServiceWorker'
 import SiteStructuredData from '@/components/seo/SiteStructuredData'
 import TestModeBannerDeferred from '@/components/TestModeBannerDeferred'
+import { selectPublicClientMessages } from '@/i18n/client-messages'
 import { loadEnabledLocales } from '@/i18n/locale-settings'
 import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
@@ -180,7 +182,7 @@ function ThemeDocumentState({
   )
 }
 
-function LocaleBody({
+async function LocaleBody({
   children,
   globalAnnouncement,
   hasGlobalAnnouncement,
@@ -189,10 +191,11 @@ function LocaleBody({
   runtimeTheme,
   syncRootPreset,
 }: LocaleBodyProps & LocalePublicData & { syncRootPreset: boolean }) {
+  const messages = selectPublicClientMessages(await getMessages({ locale }))
   const app = (
     <PublicRuntimeConfigProvider config={publicRuntimeConfig}>
       <SiteIdentityProvider site={runtimeTheme.site}>
-        <NextIntlClientProvider locale={locale}>
+        <NextIntlClientProvider locale={locale} messages={messages}>
           <AppProviders>
             {hasGlobalAnnouncement ? (
               <GlobalAnnouncementBanner

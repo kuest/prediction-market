@@ -14,6 +14,7 @@ import {
   resolveEventHistoryEndAt,
 } from '@/app/[locale]/(platform)/event/[slug]/_utils/EventChartUtils'
 import { buildChanceByMarket, resolveDisplayPrice } from '@/lib/market-chance'
+import { needsLiveMarketPrices } from '@/lib/market-settlement'
 
 interface UseEventMarketChanceDataParams {
   event: Event
@@ -30,6 +31,10 @@ export function useEventMarketChanceData({
 }: UseEventMarketChanceDataParams) {
   const eventHistoryEndAt = useMemo(() => resolveEventHistoryEndAt(event), [event])
   const yesMarketTargets = useMemo(() => buildMarketTargets(event.markets), [event.markets])
+  const liveMarketTargets = useMemo(
+    () => buildMarketTargets(event.markets.filter(needsLiveMarketPrices)),
+    [event.markets],
+  )
   const yesPriceHistory = useEventPriceHistory({
     eventId: event.id,
     range,
@@ -37,12 +42,12 @@ export function useEventMarketChanceData({
     eventCreatedAt: event.created_at,
     eventResolvedAt: eventHistoryEndAt,
   })
-  const fallbackLastTradesByMarket = useEventLastTrades(enabled && !includePriceHistory ? yesMarketTargets : [])
+  const fallbackLastTradesByMarket = useEventLastTrades(enabled && !includePriceHistory ? liveMarketTargets : [])
   const marketLastTradesByMarket = includePriceHistory ? yesPriceHistory.latestRawPrices : fallbackLastTradesByMarket
-  const marketQuotesByMarket = useEventMarketQuotes(yesMarketTargets, { enabled })
+  const marketQuotesByMarket = useEventMarketQuotes(liveMarketTargets, { enabled })
   const displayChanceByMarket = useMemo(() => {
     const fallbackChanceByMarket = buildChanceByMarket(event.markets)
-    const marketIds = new Set([...Object.keys(marketQuotesByMarket), ...Object.keys(marketLastTradesByMarket)])
+    const marketIds = new Set(liveMarketTargets.map((target) => target.conditionId))
     const entries: Array<[string, number]> = Object.entries(fallbackChanceByMarket)
 
     marketIds.forEach((marketId) => {
@@ -61,7 +66,7 @@ export function useEventMarketChanceData({
     })
 
     return Object.fromEntries(entries)
-  }, [event.markets, marketLastTradesByMarket, marketQuotesByMarket])
+  }, [event.markets, liveMarketTargets, marketLastTradesByMarket, marketQuotesByMarket])
   const chanceChangeByMarket = useMemo(() => {
     if (!includePriceHistory) {
       return {}

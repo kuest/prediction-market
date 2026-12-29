@@ -4,6 +4,7 @@ import type { CategoryFaqContext } from '@/lib/category-faq'
 import type { Event, HomeFeaturedEventCard, HomeFeaturedHotTopic, HomeFeaturedSideCardSettings } from '@/types'
 
 import HomeClient from '@/app/[locale]/(platform)/(home)/_components/HomeClient'
+import PlatformNavigationProvider from '@/app/[locale]/(platform)/_providers/PlatformNavigationProvider'
 import FaqStructuredData from '@/components/seo/FaqStructuredData'
 import { getRootLocale } from '@/i18n/root-locale'
 import { cacheTags } from '@/lib/cache-tags'
@@ -11,7 +12,9 @@ import { buildTranslatedCategoryFaqItems } from '@/lib/category-faq-server'
 import { listHomeEventsPage } from '@/lib/home-events-page'
 import { getHomeFeaturedSideCard, listHomeFeaturedEvents, listHomeFeaturedHotTopics } from '@/lib/home-featured-events'
 import { DEFAULT_HOME_FEATURED_SETTINGS } from '@/lib/home-featured-settings'
+import { getHomeInitialCurrentTimestamp } from '@/lib/home-initial-events-cache'
 import { getInitialHomeEventsSortBy } from '@/lib/home-route-sort'
+import { loadPlatformNavigation } from '@/lib/platform-layout-navigation'
 import { PUBLIC_LISTING_PAGE_CACHE_LIFE } from '@/lib/public-listing-cache'
 import { loadRuntimeThemeSiteName } from '@/lib/theme-settings'
 
@@ -54,7 +57,7 @@ export default async function HomeContent({
     userId: '',
     bookmarked: false,
     locale: resolvedLocale,
-    currentTimestamp,
+    currentTimestamp: currentTimestamp ?? getHomeInitialCurrentTimestamp(),
     includeUpdatedAt: true,
     ...(initialSortBy && { sortBy: initialSortBy }),
   })
@@ -111,10 +114,11 @@ export default async function HomeContent({
         featuredSideCard: DEFAULT_HOME_FEATURED_SETTINGS.sideCard,
       })
 
-  const [initialEventsResult, featuredEventsResult, siteName] = await Promise.all([
+  const [initialEventsResult, featuredEventsResult, siteName, navigation] = await Promise.all([
     initialEventsPromise,
     featuredEventsPromise,
     categoryFaqContext ? loadRuntimeThemeSiteName() : Promise.resolve(''),
+    loadPlatformNavigation(resolvedLocale),
   ])
 
   initialEvents = initialEventsResult.events
@@ -138,18 +142,20 @@ export default async function HomeContent({
     <>
       <FaqStructuredData items={categoryFaqItems} />
       <main className="container grid gap-4 py-4">
-        <HomeClient
-          categoryFaqItems={categoryFaqItems}
-          initialFeaturedEvents={initialFeaturedEvents}
-          initialFeaturedHotTopics={initialFeaturedHotTopics}
-          initialFeaturedSideCard={initialFeaturedSideCard}
-          initialEvents={initialEvents}
-          initialEventsUpdatedAt={initialEventsUpdatedAt}
-          initialHasMore={initialHasMore}
-          initialCurrentTimestamp={initialCurrentTimestamp}
-          initialTag={initialTagSlug}
-          initialMainTag={initialMainTagSlug}
-        />
+        <PlatformNavigationProvider {...navigation}>
+          <HomeClient
+            categoryFaqItems={categoryFaqItems}
+            initialFeaturedEvents={initialFeaturedEvents}
+            initialFeaturedHotTopics={initialFeaturedHotTopics}
+            initialFeaturedSideCard={initialFeaturedSideCard}
+            initialEvents={initialEvents}
+            initialEventsUpdatedAt={initialEventsUpdatedAt}
+            initialHasMore={initialHasMore}
+            initialCurrentTimestamp={initialCurrentTimestamp}
+            initialTag={initialTagSlug}
+            initialMainTag={initialMainTagSlug}
+          />
+        </PlatformNavigationProvider>
       </main>
     </>
   )

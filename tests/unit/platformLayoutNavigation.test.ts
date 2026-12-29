@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
+import { cacheTags } from '@/lib/cache-tags'
+
 import { hoisted, stubEnv, unstubAllEnvs } from '../bun-test-helpers'
 
 const mocks = hoisted(() => ({
   cacheTag: mock(),
   getExtracted: mock(),
   getMainTags: mock(),
+  getMainTagStructure: mock(),
+  cacheLife: mock(),
   io: mock(),
 }))
 
 void mock.module('next/cache', () => ({
   cacheTag: mocks.cacheTag,
+  cacheLife: mocks.cacheLife,
   io: mocks.io,
 }))
 
@@ -19,10 +24,10 @@ void mock.module('next-intl/server', () => ({
 }))
 
 void mock.module('@/lib/db/queries/tag', () => ({
-  TagRepository: { getMainTags: mocks.getMainTags },
+  TagRepository: { getMainTags: mocks.getMainTags, getMainTagStructure: mocks.getMainTagStructure },
 }))
 
-const { loadPlatformLayoutNavigation } = await import('@/lib/platform-layout-navigation')
+const { loadPlatformLayoutNavigation, loadPlatformNavigation } = await import('@/lib/platform-layout-navigation')
 const { loadPlatformMainTags } = await import('@/lib/platform-main-tags')
 
 beforeEach(() => {
@@ -30,6 +35,9 @@ beforeEach(() => {
   mocks.getExtracted.mockReset()
   mocks.getExtracted.mockResolvedValue((message: string) => message)
   mocks.getMainTags.mockReset()
+  mocks.getMainTagStructure.mockReset()
+  mocks.cacheLife.mockReset()
+  mocks.getMainTagStructure.mockResolvedValue({ data: [{ id: 1, name: 'Crypto', slug: 'crypto' }], error: null })
   mocks.io.mockReset()
   mocks.io.mockResolvedValue(undefined)
   stubEnv('BUILD_PRERENDER_PUBLIC_SHELL', '')
@@ -68,10 +76,12 @@ describe('platform layout navigation', () => {
       const result = await loadPlatformLayoutNavigation()
 
       expect(result.tags.map((tag) => tag.slug)).toEqual(['trending', 'new', 'crypto'])
-      expect(result.childParentMap.bitcoin).toBe('crypto')
+      expect(result.childParentMap).toEqual({})
       expect(mocks.getExtracted).toHaveBeenCalledOnce()
-      expect(mocks.cacheTag).toHaveBeenCalledOnce()
-      expect(mocks.getMainTags).toHaveBeenCalledWith('en')
+      expect(mocks.getMainTags).not.toHaveBeenCalled()
+      expect(mocks.getMainTagStructure).toHaveBeenCalledWith('en')
+      expect(mocks.cacheLife).toHaveBeenCalledWith('max')
+      expect(mocks.cacheTag).toHaveBeenCalledWith(cacheTags.mainTagStructure)
     },
   )
 
@@ -94,8 +104,9 @@ describe('platform layout navigation', () => {
     const result = await navigation
 
     expect(result.tags.map((tag) => tag.slug)).toEqual(['trending', 'new', 'crypto'])
-    expect(result.childParentMap.bitcoin).toBe('crypto')
-    expect(mocks.getMainTags).toHaveBeenCalledWith('en')
+    expect(result.childParentMap).toEqual({})
+    expect(mocks.getMainTags).not.toHaveBeenCalled()
+    expect(mocks.getMainTagStructure).toHaveBeenCalledWith('en')
   })
 
   it('does not fill the main tag cache from other build callers without database env', async () => {
@@ -116,6 +127,22 @@ describe('platform layout navigation', () => {
     expect(mocks.getMainTags).toHaveBeenCalledOnce()
   })
 
+  it('retains exact hierarchy and counts when explicitly loading full navigation', async () => {
+    stubEnv('POSTGRES_URL', 'postgres://user:pass@localhost:5432/app')
+    const result = await loadPlatformNavigation('en')
+    expect(result.childParentMap.bitcoin).toBe('crypto')
+    expect(result.tags.find((tag) => tag.slug === 'crypto')?.childs).toEqual([
+      { name: 'Bitcoin', slug: 'bitcoin', count: 1 },
+    ])
+    expect(mocks.getMainTags).toHaveBeenCalledWith('en')
+    expect(mocks.cacheTag).toHaveBeenCalledWith(
+      cacheTags.mainTags('en'),
+      cacheTags.mainTagStructure,
+      cacheTags.mainTagCounts,
+    )
+    expect(mocks.getMainTagStructure).not.toHaveBeenCalled()
+  })
+
   it('keeps configured builds eligible for prerendering the complete menu', async () => {
     stubEnv('POSTGRES_URL', 'postgres://user:pass@localhost:5432/app')
     stubEnv('REOWN_APPKIT_PROJECT_ID', 'project-id')
@@ -127,7 +154,7 @@ describe('platform layout navigation', () => {
     expect(result.tags.map((tag) => tag.slug)).toEqual(['trending', 'new', 'crypto'])
   })
 
-  it('loads main tags while translations are pending', async () => {
+  it('loads stable main tags while translations are pending', async () => {
     stubEnv('BUILD_PRERENDER_PUBLIC_SHELL', 'true')
     stubEnv('POSTGRES_URL', 'postgres://user:pass@localhost:5432/app')
 
@@ -141,7 +168,8 @@ describe('platform layout navigation', () => {
     const navigation = loadPlatformLayoutNavigation()
     await translationStarted.promise
 
-    expect(mocks.getMainTags).toHaveBeenCalledOnce()
+    expect(mocks.getMainTagStructure).toHaveBeenCalledOnce()
+    expect(mocks.getMainTags).not.toHaveBeenCalled()
 
     translations.resolve((message) => message)
     expect((await navigation).tags.map((tag) => tag.slug)).toEqual(['trending', 'new', 'crypto'])

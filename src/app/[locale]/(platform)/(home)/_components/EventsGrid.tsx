@@ -37,6 +37,7 @@ import {
 } from '@/lib/home-events-query'
 import { getDefaultHomeRouteSortBy } from '@/lib/home-route-sort'
 import { resolveHomeCardDisplayPrice } from '@/lib/market-chance'
+import { filterLiveMarketPriceOverrides, needsLiveMarketPrices } from '@/lib/market-settlement'
 import { buildHomeSportsMoneylineModel } from '@/lib/sports-home-card'
 import { useUser } from '@/stores/useUser'
 
@@ -354,7 +355,10 @@ function useHomeLivePriceOverrides({
     [hydrationSafeEventsToRender, livePriceEventIds],
   )
   const marketTargets = useMemo(
-    () => livePriceEvents.flatMap((event) => buildMarketTargets(resolveHomeCardMarkets(event))),
+    () =>
+      livePriceEvents.flatMap((event) =>
+        buildMarketTargets(resolveHomeCardMarkets(event).filter(needsLiveMarketPrices)),
+      ),
     [livePriceEvents],
   )
   const marketQuotesByMarket = useEventMarketQuotes(marketTargets)
@@ -375,22 +379,7 @@ function useHomeLivePriceOverrides({
       }
     })
 
-    const nextOverrides: Record<string, number> = {}
-    livePriceEvents.forEach((event) => {
-      const displayMarkets = resolveHomeCardMarkets(event)
-      if (displayMarkets.length === 0) {
-        return
-      }
-
-      displayMarkets.forEach((market) => {
-        const displayPrice = strictPriceByMarket[market.condition_id]
-        if (displayPrice != null) {
-          nextOverrides[market.condition_id] = displayPrice
-        }
-      })
-    })
-
-    return nextOverrides
+    return filterLiveMarketPriceOverrides(livePriceEvents.flatMap(resolveHomeCardMarkets), strictPriceByMarket)
   }, [lastTradesByMarket, livePriceEvents, marketQuotesByMarket])
   const priceOverrideSignature = useMemo(
     () =>
@@ -401,7 +390,15 @@ function useHomeLivePriceOverrides({
     [priceOverridesByMarket],
   )
   const debouncedPriceOverridesByMarket = useDebounce(priceOverridesByMarket, HOME_LIVE_OVERRIDE_SETTLE_DELAY_MS)
-  const stablePriceOverridesByMarket = priceOverrideSignature ? debouncedPriceOverridesByMarket : EMPTY_PRICE_OVERRIDES
+  const stablePriceOverridesByMarket = useMemo(() => {
+    if (!priceOverrideSignature) {
+      return EMPTY_PRICE_OVERRIDES
+    }
+    return filterLiveMarketPriceOverrides(
+      livePriceEvents.flatMap(resolveHomeCardMarkets),
+      debouncedPriceOverridesByMarket,
+    )
+  }, [debouncedPriceOverridesByMarket, livePriceEvents, priceOverrideSignature])
 
   return { stablePriceOverridesByMarket }
 }

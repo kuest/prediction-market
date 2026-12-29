@@ -6,7 +6,10 @@ import {
 import resolveSiteUrl from '@/lib/site-url'
 import { isNonDefaultLocale } from '@/lib/translations/jobs'
 
-export async function triggerTranslationEnqueue(): Promise<void> {
+export async function triggerTranslationEnqueue(
+  eventIds: string[] = [],
+  deadlineMs = Date.now() + 25_000,
+): Promise<void> {
   const cronSecret = process.env.CRON_SECRET?.trim()
   if (!cronSecret) {
     return
@@ -26,14 +29,28 @@ export async function triggerTranslationEnqueue(): Promise<void> {
       ...process.env,
       VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_URL?.trim() || process.env.VERCEL_PROJECT_PRODUCTION_URL,
     })
-    const response = await fetch(new URL('/api/sync/translations/enqueue', baseUrl), {
-      headers: { Authorization: `Bearer ${cronSecret}` },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(25_000),
-    })
-
-    if (!response.ok) {
-      console.error(`Translation enqueue trigger failed (${response.status}).`)
+    const ids = [...new Set(eventIds)]
+    for (let offset = 0; offset < Math.max(1, ids.length); offset += 100) {
+      const timeoutMs = Math.min(25_000, deadlineMs - Date.now())
+      if (timeoutMs <= 0) {
+        break
+      }
+      const url = new URL('/api/sync/translations/enqueue', baseUrl)
+      if (ids.length > 0) {
+        url.searchParams.set('event_ids', ids.slice(offset, offset + 100).join(','))
+      }
+      try {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${cronSecret}` },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        if (!response.ok) {
+          console.error(`Translation enqueue trigger failed (${response.status}).`)
+        }
+      } catch (error) {
+        console.error('Translation enqueue trigger failed:', error)
+      }
     }
   } catch (error) {
     console.error('Translation enqueue trigger failed:', error)

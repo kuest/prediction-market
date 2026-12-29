@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import { createHash } from 'node:crypto'
 
-import { event_live_chart_configs } from '@/lib/db/schema/events/tables'
+import { event_live_chart_configs, markets } from '@/lib/db/schema/events/tables'
 import { PUBLIC_EVENT_PAGE_CACHE_LIFE, RESOLVED_EVENT_PAGE_CACHE_LIFE } from '@/lib/event-page-cache'
 import { buildSportsSlugResolver } from '@/lib/sports-slug-mapping'
 
@@ -9,6 +11,7 @@ import { hoisted, stubGlobal, unstubAllGlobals } from '../bun-test-helpers'
 const mocks = hoisted(() => ({
   select: mock(),
   findFirst: mock(),
+  findMany: mock(),
   cacheLife: mock(),
   cacheTag: mock(),
   sportsResolver: mock(),
@@ -17,7 +20,7 @@ const mocks = hoisted(() => ({
 
 void mock.module('next/cache', () => ({ cacheLife: mocks.cacheLife, cacheTag: mocks.cacheTag }))
 void mock.module('@/lib/drizzle', () => ({
-  db: { select: mocks.select, query: { events: { findFirst: mocks.findFirst } } },
+  db: { select: mocks.select, query: { events: { findFirst: mocks.findFirst, findMany: mocks.findMany } } },
 }))
 void mock.module('@/lib/db/queries/sports-menu', () => ({ getSportsSlugResolverFromDb: mocks.sportsResolver }))
 void mock.module('@/lib/clob-event-prices', () => ({
@@ -36,6 +39,7 @@ function queryResult<T>(result: Promise<T>, onStart = () => {}) {
     where: () => query,
     orderBy: () => query,
     limit: () => query,
+    offset: () => query,
     then: (resolve: (value: T) => unknown, reject: (error: unknown) => unknown) => {
       onStart()
       return result.then(resolve, reject)
@@ -136,6 +140,45 @@ describe('event repository first-load queries', () => {
     })
   })
 
+  it('tags matching grouped sports market owners and retries absent market validation', async () => {
+    const slug = 'match-event'
+    const event = { slug, market_event_slug: 'match-auxiliary', status: 'resolved' }
+    let roundTrips = 0
+    function routeQuery(row: typeof event | { slug: string; market_event_slug: null; status: string }) {
+      mocks.select
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            throw new Error('Direct existence query must stay in SQL')
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            throw new Error('Group existence query must stay in SQL')
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([row]), () => {
+            roundTrips++
+          }),
+        )
+        .mockReturnValueOnce(
+          queryResult(Promise.resolve([]), () => {
+            roundTrips++
+          }),
+        )
+    }
+    routeQuery(event)
+    expect((await EventRepository.getEventRouteBySlug(slug, undefined, 'aux-market')).data?.market_exists).toBe(true)
+    expect(mocks.cacheTag).toHaveBeenCalledWith('event:match-auxiliary')
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+    routeQuery({ ...event, market_event_slug: null })
+    expect((await EventRepository.getEventRouteBySlug(slug, undefined, 'invalid-market')).data?.market_exists).toBe(
+      false,
+    )
+    expect(mocks.cacheLife).toHaveBeenLastCalledWith(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+    expect(roundTrips).toBe(4)
+  })
+
   it('uses a short alias cache lifetime on transient errors, then a long lifetime on recovery', async () => {
     const slug = 'btc-updown-15m-1793623500'
     mocks.select
@@ -186,6 +229,8 @@ describe('event repository first-load queries', () => {
           condition_id: 'condition-1',
           title: 'Up or down',
           slug: 'up-or-down',
+          icon_repair_at: createdAt,
+          icon_repair_attempts: 2,
           condition: { outcomes: [{ token_id: 'up-token', outcome_index: 0, outcome_text: 'Up' }] },
         },
       ],
@@ -201,11 +246,250 @@ describe('event repository first-load queries', () => {
 
     expect(result.error).toBeNull()
     expect(mocks.sportsResolver).not.toHaveBeenCalled()
+    expect(result.data?.markets[0]).not.toHaveProperty('icon_repair_at')
+    expect(result.data?.markets[0]).not.toHaveProperty('icon_repair_attempts')
     expect(result.data?.markets[0]?.outcomes[0]).toMatchObject({
       buy_price: 0.43,
       sell_price: 0.41,
       last_trade_price: 0.42,
     })
+  })
+
+  it('projects page metadata and combines localized fields while using persisted settlement prices', async () => {
+    const slug = 'btc-updown-15m-1792299600'
+    const source = {
+      id: 'btc',
+      slug,
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      rules: 'Original rules',
+      additional_context: 'Original context',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-5m',
+      eventTags: [],
+      markets: [
+        {
+          condition_id: 'condition-1',
+          title: 'Up or down',
+          slug,
+          is_resolved: true,
+          metadata: JSON.stringify({ mirror_resolution_type: 'chainlink', accepting_orders: false }),
+          condition: {
+            payout_denominator: 1,
+            payout_numerators: [1, 0],
+            outcomes: [
+              { token_id: 'up-token', outcome_index: 0, outcome_text: 'Up', payout_value: 1 },
+              { token_id: 'down-token', outcome_index: 1, outcome_text: 'Down', payout_value: 0 },
+            ],
+          },
+        },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    function hash(value: string) {
+      return createHash('sha256').update(value).digest('hex')
+    }
+    mocks.select
+      .mockReturnValueOnce(
+        queryResult(
+          Promise.resolve([
+            {
+              title: 'Bitcoin hoch oder runter',
+              additional_context: ' Übersetzter Kontext ',
+              additional_context_source_hash: hash(source.additional_context),
+              rules: ' Übersetzte Regeln ',
+              rules_source_hash: hash(source.rules),
+            },
+          ]),
+        ),
+      )
+      .mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-5m', enabled: true }])))
+    mocks.outcomePrices.mockResolvedValue(new Map())
+    stubGlobal(
+      'fetch',
+      mock(async () =>
+        Response.json([
+          { token_id: 'up-token', price: '0.97' },
+          { token_id: 'down-token', price: '0.03' },
+        ]),
+      ),
+    )
+
+    const result = await EventRepository.getEventBySlug(slug, '', 'de', 'page')
+    expect(result.error).toBeNull()
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.columns).toEqual({
+      metadata: false,
+      icon_repair_at: false,
+      icon_repair_attempts: false,
+    })
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata).toBeFunction()
+    const projection = new PgDialect().sqlToQuery(
+      mocks.findFirst.mock.calls[0]?.[0].with.markets.extras.metadata(markets),
+    )
+    expect(projection.sql).toContain("#> '{event,acceptingOrders}'")
+    expect(projection.sql).toContain("#> '{sports,market,acceptingOrders}'")
+    expect(projection.sql).toContain("#> '{sports,event,archived}'")
+    expect(projection.sql).toContain("ARRAY['outcomes','event','sports']")
+
+    expect(mocks.select).toHaveBeenCalledTimes(2)
+    expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('additional_context_source_hash')
+    expect(mocks.select.mock.calls[0]?.[0]).toHaveProperty('rules_source_hash')
+    expect(mocks.select.mock.calls[1]?.[0]).toHaveProperty('provider')
+    expect(result.data).toMatchObject({
+      title: 'Bitcoin hoch oder runter',
+      additional_context: 'Übersetzter Kontext',
+      rules: 'Übersetzte Regeln',
+      has_live_chart: true,
+    })
+    expect(mocks.outcomePrices).toHaveBeenCalledWith([])
+    expect(result.data?.markets[0]).toMatchObject({
+      price: 1,
+      accepting_orders: false,
+      outcomes: [
+        { payout_value: 1, buy_price: undefined, last_trade_price: undefined },
+        { payout_value: 0, buy_price: undefined, last_trade_price: undefined },
+      ],
+    })
+
+    mocks.select.mockReset().mockReturnValue(queryResult(Promise.resolve([{ series_slug: 'btc-5m' }])))
+    await EventRepository.getEventBySlug(slug, '', 'en')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).not.toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets.columns).toEqual({
+      icon_repair_at: false,
+      icon_repair_attempts: false,
+    })
+  })
+
+  it('falls back to the original query on PostgreSQL versions without the projection functions', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: null,
+      eventTags: [],
+      markets: [],
+    }
+    const firstFailure = Promise.withResolvers<never>()
+    const secondFailure = Promise.withResolvers<never>()
+    mocks.findFirst
+      .mockReturnValueOnce(firstFailure.promise)
+      .mockReturnValueOnce(secondFailure.promise)
+      .mockResolvedValue(source)
+    const first = EventRepository.getEventBySlug(source.slug, '', 'en', 'page')
+    const second = EventRepository.getEventBySlug(source.slug, '', 'en', 'page')
+    firstFailure.reject(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
+    expect((await first).error).toBeNull()
+    secondFailure.reject(new Error('Unsupported SQL syntax', { cause: { errno: '42601' } }))
+    expect((await second).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(4)
+    expect(mocks.findFirst.mock.calls[0]?.[0].with.markets).toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[1]?.[0].with.markets).toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[2]?.[0].with.markets).not.toHaveProperty('extras')
+    expect(mocks.findFirst.mock.calls[3]?.[0].with.markets).not.toHaveProperty('extras')
+    expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page')).error).toBeNull()
+    expect(mocks.findFirst).toHaveBeenCalledTimes(5)
+    expect(mocks.findFirst.mock.calls[4]?.[0].with.markets).not.toHaveProperty('extras')
+  })
+
+  it('preserves event data when both chart queries fail, logs only one sanitized error and recovers', async () => {
+    const source = {
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      status: 'resolved',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: 'btc-15m',
+      eventTags: [],
+      markets: [
+        { condition_id: 'condition-1', title: 'Up or down', slug: 'bitcoin-round', condition: { outcomes: [] } },
+      ],
+    }
+    mocks.findFirst.mockResolvedValue(source)
+    const error = new Error('SQL params and sensitive data', { cause: { errno: '57014' } })
+    const onError = mock()
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.select
+        .mockImplementationOnce(() => {
+          throw error
+        })
+        .mockImplementationOnce(() => {
+          throw error
+        })
+      const degraded = await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)
+      expect(degraded.error).toBeNull()
+      expect(degraded.data).toMatchObject({ slug: source.slug, has_live_chart: false })
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls).toEqual([
+        ['Event live chart query failed:', { seriesSlug: 'btc-15m', code: undefined, sqlState: '57014' }],
+      ])
+      mocks.select.mockReturnValueOnce(queryResult(Promise.resolve([{ series_slug: 'btc-15m', enabled: true }])))
+      expect((await EventRepository.getEventBySlug(source.slug, '', 'en', 'page', onError)).data?.has_live_chart).toBe(
+        true,
+      )
+      expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('preserves candidate cards when optional live-chart config fails', async () => {
+    mocks.select.mockImplementation((columns?: Record<string, unknown>) => {
+      if (columns?.series_slug) {
+        throw new Error('chart configuration temporarily unavailable')
+      }
+      return queryResult(Promise.resolve(columns?.id ? [{ id: 'candidate' }] : []))
+    })
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'candidate',
+        slug: 'round',
+        status: 'active',
+        series_slug: 'btc-15m',
+        created_at: createdAt,
+        updated_at: createdAt,
+        eventTags: [],
+        markets: [{ is_resolved: false, condition: { resolved: false } }],
+      },
+    ])
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = await EventRepository.listEventCandidates({ tag: 'crypto', locale: 'en' })
+      expect(result.error).toBeNull()
+      expect(result.data).toHaveLength(1)
+      expect(result.data?.[0]).toMatchObject({ slug: 'round', has_live_chart: false })
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('distinguishes an absent event from a transient database error', async () => {
+    mocks.findFirst.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Database unavailable'))
+    expect(await EventRepository.getEventBySlug('missing')).toEqual({ data: null, error: 'Event not found' })
+    const failed = await EventRepository.getEventBySlug('missing')
+    expect(failed.data).toBeNull()
+    expect(failed.error).not.toBe('Event not found')
+  })
+
+  it('does not read global chart configuration for events without a single configured series', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'btc',
+      slug: 'bitcoin-round',
+      title: 'Bitcoin up or down',
+      created_at: createdAt,
+      updated_at: createdAt,
+      series_slug: null,
+      eventTags: [],
+      markets: [],
+    })
+    const result = await EventRepository.getEventBySlug('bitcoin-round', '', 'en', 'page')
+    expect(result.error).toBeNull()
+    expect(result.data?.has_live_chart).toBe(false)
+    expect(mocks.select).not.toHaveBeenCalled()
   })
 
   it.each([

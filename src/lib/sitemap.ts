@@ -113,33 +113,36 @@ function formatDateForSitemap(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
 
-async function getSitemapSnapshot() {
+async function getSitemapSettings() {
   'use cache'
-
   const now = Date.now()
   const refreshAt = getNextSitemapRefreshAt(now)
   cacheLife(getSitemapCacheLife(refreshAt, now))
   cacheTag(cacheTags.sitemap)
-
-  const options: SitemapRenderOptions = {
-    siteUrl: resolveSiteUrl(process.env),
-    locales: hasDatabaseEnv() ? await loadEnabledLocales() : [DEFAULT_LOCALE],
-  }
-  const lastModified = formatDateForSitemap(new Date(now))
-  const [categoryEntries, predictionChunks, eventChunks] = await Promise.all([
-    getCategorySitemapEntries(),
-    getPredictionSitemapChunks(options),
-    getEventSitemapChunks(options),
-  ])
-
   return {
     refreshAt,
-    lastModified,
-    options,
+    lastModified: formatDateForSitemap(new Date(now)),
+    options: {
+      siteUrl: resolveSiteUrl(process.env),
+      locales: hasDatabaseEnv() ? await loadEnabledLocales() : [DEFAULT_LOCALE],
+    } satisfies SitemapRenderOptions,
+  }
+}
+
+async function getSitemapSnapshot() {
+  const settings = await getSitemapSettings()
+  const [categoryEntries, predictionChunks, activeEvents, closedEvents] = await Promise.all([
+    getCategorySitemapEntries(),
+    getPredictionSitemapChunks(settings.options, settings.refreshAt),
+    getEventSitemapChunks(settings.options, settings.refreshAt, 'active'),
+    getEventSitemapChunks(settings.options, settings.refreshAt, 'closed'),
+  ])
+  return {
+    ...settings,
     categoryEntries,
-    docsEntries: getDocsSitemapEntries(lastModified),
+    docsEntries: getDocsSitemapEntries(settings.lastModified),
     predictionChunks,
-    eventChunks,
+    eventChunks: { active: activeEvents.active, closedByMonth: closedEvents.closedByMonth },
   }
 }
 
@@ -214,42 +217,45 @@ export async function getSitemapEntries(id: string) {
     return null
   }
 
-  const snapshot = await getSitemapSnapshot()
-  const entries = getSitemapRoutesById(id, snapshot)
+  const settings = await getSitemapSettings()
+  const entries = await getSitemapRoutesById(id, settings)
   if (!entries) {
     return null
   }
 
-  const urls: MetadataRoute.Sitemap = entries.flatMap((entry) => buildLocalizedSitemapEntries(entry, snapshot.options))
-  return { urls, refreshAt: snapshot.refreshAt }
+  const urls: MetadataRoute.Sitemap = entries.flatMap((entry) => buildLocalizedSitemapEntries(entry, settings.options))
+  return { urls, refreshAt: settings.refreshAt }
 }
 
-function getSitemapRoutesById(id: string, snapshot: Awaited<ReturnType<typeof getSitemapSnapshot>>) {
+async function getSitemapRoutesById(id: string, settings: Awaited<ReturnType<typeof getSitemapSettings>>) {
   if (id === BASE_SITEMAP_ID) {
-    return BASE_PATHS.map((path) => ({ path, lastModified: snapshot.lastModified }))
+    return BASE_PATHS.map((path) => ({ path, lastModified: settings.lastModified }))
   }
 
   if (id === DOCS_SITEMAP_ID) {
-    return snapshot.docsEntries
+    return getDocsSitemapEntries(settings.lastModified)
   }
 
   if (id === CATEGORIES_SITEMAP_ID) {
-    return snapshot.categoryEntries
+    return getCategorySitemapEntries()
   }
 
   const predictionChunkIndex = extractPredictionChunkIndex(id)
   if (predictionChunkIndex !== null && id === formatPredictionSitemapId(predictionChunkIndex)) {
-    return snapshot.predictionChunks[predictionChunkIndex - 1] ?? null
+    const chunks = await getPredictionSitemapChunks(settings.options, settings.refreshAt)
+    return chunks[predictionChunkIndex - 1] ?? null
   }
 
   const activeChunkIndex = extractActiveChunkIndex(id)
   if (activeChunkIndex !== null && id === formatActiveSitemapId(activeChunkIndex)) {
-    return snapshot.eventChunks.active[activeChunkIndex - 1] ?? null
+    const chunks = await getEventSitemapChunks(settings.options, settings.refreshAt, 'active')
+    return chunks.active[activeChunkIndex - 1] ?? null
   }
 
   const closedSitemapId = extractClosedSitemapId(id)
   if (closedSitemapId && id === formatClosedSitemapId(closedSitemapId.monthKey, closedSitemapId.chunkIndex)) {
-    return snapshot.eventChunks.closedByMonth[closedSitemapId.monthKey]?.[closedSitemapId.chunkIndex - 1] ?? null
+    const chunks = await getEventSitemapChunks(settings.options, settings.refreshAt, 'closed')
+    return chunks.closedByMonth[closedSitemapId.monthKey]?.[closedSitemapId.chunkIndex - 1] ?? null
   }
 
   return null
@@ -322,7 +328,13 @@ async function getCategorySitemapEntries(): Promise<SitemapRouteEntry[]> {
   }
 }
 
-async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promise<SitemapRouteEntry[][]> {
+async function getPredictionSitemapChunks(
+  options: SitemapRenderOptions,
+  refreshAt: number,
+): Promise<SitemapRouteEntry[][]> {
+  'use cache'
+  cacheLife(getSitemapCacheLife(refreshAt))
+  cacheTag(cacheTags.sitemap)
   if (!hasDatabaseEnv()) {
     return []
   }
@@ -405,7 +417,14 @@ async function getPredictionSitemapChunks(options: SitemapRenderOptions): Promis
   }
 }
 
-async function getEventSitemapChunks(options: SitemapRenderOptions): Promise<EventSitemapChunks> {
+async function getEventSitemapChunks(
+  options: SitemapRenderOptions,
+  refreshAt: number,
+  scope: 'active' | 'closed',
+): Promise<EventSitemapChunks> {
+  'use cache'
+  cacheLife(getSitemapCacheLife(refreshAt))
+  cacheTag(cacheTags.sitemap)
   if (!hasDatabaseEnv()) {
     return {
       active: [],
@@ -446,13 +465,15 @@ async function getEventSitemapChunks(options: SitemapRenderOptions): Promise<Eve
         sports_series_slug: event_sports.sports_series_slug,
         sports_event_slug: event_sports.sports_event_slug,
         sports_tags: event_sports.sports_tags,
-        has_unresolved_markets: hasUnresolvedMarkets,
+        has_unresolved_markets: scope === 'active' ? sql<boolean>`true` : sql<boolean>`false`,
       })
       .from(events)
       .leftJoin(event_sports, eq(event_sports.event_id, events.id))
       .where(
         and(
-          inArray(events.status, ['active', 'resolved', 'archived']),
+          scope === 'active'
+            ? and(eq(events.status, 'active'), hasUnresolvedMarkets)
+            : sql`(${events.status} IN ('resolved', 'archived') OR (${events.status} = 'active' AND NOT ${hasUnresolvedMarkets}))`,
           eq(events.is_hidden, false),
           hasAnyMarkets,
           buildPublicEventListVisibilityCondition(events.id),

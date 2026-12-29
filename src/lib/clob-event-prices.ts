@@ -15,6 +15,7 @@ interface FetchPriceBatchResult {
 }
 
 const MAX_PRICE_BATCH = 500
+const MAX_INDIVIDUAL_PRICE_RETRIES = 16
 
 export const EVENT_PRICES_TIMEOUT_MS = 2_000
 
@@ -123,6 +124,7 @@ export async function fetchOutcomePrices(tokenIds: string[]): Promise<Map<string
   const endpoint = `${resolveClobUrl(resolvePublicRuntimeEnv(process.env).clobUrl)}/prices`
   const priceMap = new Map<string, OutcomePrices>()
   const missingTokenIds = new Set(uniqueTokenIds)
+  let remainingIndividualRetries = MAX_INDIVIDUAL_PRICE_RETRIES
 
   for (let i = 0; i < uniqueTokenIds.length; i += MAX_PRICE_BATCH) {
     const batch = uniqueTokenIds.slice(i, i + MAX_PRICE_BATCH)
@@ -139,7 +141,10 @@ export async function fetchOutcomePrices(tokenIds: string[]): Promise<Map<string
       applyPriceBatch(batchResult.data, priceMap, missingTokenIds)
     }
 
-    const batchMissingTokenIds = batch.filter((tokenId) => missingTokenIds.has(tokenId))
+    const batchMissingTokenIds = batch
+      .filter((tokenId) => missingTokenIds.has(tokenId))
+      .slice(0, remainingIndividualRetries)
+    remainingIndividualRetries -= batchMissingTokenIds.length
     if (batchMissingTokenIds.length === 0) {
       continue
     }
