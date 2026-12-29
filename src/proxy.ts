@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 
 import { isAdminWallet } from '@/lib/admin'
 import { auth } from '@/lib/auth'
+import { resolveSettledEventAlias } from '@/lib/event-alias-redirect'
 
 import { routing } from './i18n/routing'
 
@@ -45,6 +46,13 @@ export default async function proxy(request: NextRequest) {
   const pathnameLocale = getLocaleFromPathname(url.pathname)
   const pathname = stripLocale(url.pathname, pathnameLocale)
   const locale = resolveRequestLocale(pathnameLocale)
+
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    const canonicalPath = await resolveSettledEventAlias(pathname)
+    if (canonicalPath) {
+      return NextResponse.redirect(new URL(withLocale(canonicalPath, pathnameLocale) + url.search, url), 308)
+    }
+  }
 
   const isProtected = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 
