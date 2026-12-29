@@ -126,7 +126,7 @@ void mock.module('@/app/[locale]/(platform)/event/[slug]/_hooks/useEventPriceHis
   useEventPriceHistory: () => history,
 }))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_hooks/useEventMidPrices', () => ({
-  useEventMarketQuotes: () => ({}),
+  useEventMarketQuotes: () => ({ condition: { bid: 0.69, ask: 0.71, mid: 0.7 } }),
 }))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartControls', () => ({
   defaultChartSettings: {
@@ -148,10 +148,21 @@ void mock.module('@/app/[locale]/(platform)/event/[slug]/_hooks/useXTrackerTweet
   useXTrackerTweetCount: () => ({ data: null }),
 }))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartCanvas', () => ({ default: () => null }))
-void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartHeader', () => ({ default: () => null }))
+void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartHeader', () => ({
+  default: ({ yesChanceValue }: { yesChanceValue: number }) => <div data-testid="chart-chance">{yesChanceValue}</div>,
+}))
+void mock.module('@/components/PredictionChart', () => ({
+  default: ({ data }: { data: unknown[] }) => <div data-testid="chart-history">{JSON.stringify(data)}</div>,
+}))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartLegend', () => ({ default: () => null }))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartLayout', () => ({
-  default: ({ controls }: { controls: ReactNode }) => <div>{controls}</div>,
+  default: ({ controls, header, chart }: { controls: ReactNode; header: ReactNode; chart: ReactNode }) => (
+    <div>
+      {header}
+      {chart}
+      {controls}
+    </div>
+  ),
 }))
 void mock.module('@/app/[locale]/(platform)/event/[slug]/_components/EventChartControlsBar', () => ({
   default: ({ onExportData }: { onExportData: () => void }) => (
@@ -280,6 +291,32 @@ describe('event deferred content', () => {
       />,
     )
     await verifyDialogWrapperLifecycle('export', 'Export data')
+  })
+
+  it('keeps historical points and uses persisted zero payout when a cached quote survives settlement', async () => {
+    const props = {
+      market,
+      outcome: market.outcomes[0],
+      allMarkets: [market],
+      currentTimestamp: Date.parse('2026-01-02T00:00:00Z'),
+      eventCreatedAt: event.created_at,
+      isMobile: false,
+    }
+    const { rerender } = render(<MarketOutcomeGraph {...props} />)
+    await waitFor(() => expect(screen.getByTestId('chart-chance')).toHaveTextContent('70'))
+    const settledMarket = {
+      ...market,
+      is_resolved: true,
+      condition: { ...market.condition, resolved: true },
+      outcomes: market.outcomes.map((item) => ({ ...item, payout_value: item.outcome_index === 0 ? 0 : 1 })),
+    } as Market
+    rerender(<MarketOutcomeGraph {...props} market={settledMarket} outcome={settledMarket.outcomes[0]} />)
+    expect(screen.getByTestId('chart-chance')).toHaveTextContent(/^0$/)
+    await waitFor(() => {
+      const data = JSON.parse(screen.getByTestId('chart-history').textContent ?? '[]')
+      expect(data).toHaveLength(1)
+      expect(data[0].value).toBe(50)
+    })
   })
 
   it.each(['comments', 'holders', 'activity'] as const)(

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 
-import { getMarketSettlementPayouts, needsLiveMarketPrices } from '@/lib/market-settlement'
+import {
+  filterLiveMarketPriceOverrides,
+  getMarketSettlementPayouts,
+  needsLiveMarketPrices,
+} from '@/lib/market-settlement'
 
 function outcome(index: number, payout: number | string | null) {
   return { outcome_index: index, payout_value: payout }
@@ -28,6 +32,23 @@ describe('persisted market settlement', () => {
     { ...settled, condition: { resolved: true, resolution_flagged: true } },
   ])('preserves live pricing for unsettled or uncertain records', (market) => {
     expect(needsLiveMarketPrices({ ...market, outcomes: [outcome(0, 1), outcome(1, 0)] })).toBe(true)
+  })
+
+  it('discards a cached live override immediately when a market settles without dropping mixed live markets', () => {
+    const live = { condition_id: 'first', is_resolved: false, outcomes: [outcome(0, 0), outcome(1, 1)] }
+    const active = { ...live, condition_id: 'second' }
+    const disputed = {
+      ...settled,
+      condition_id: 'third',
+      outcomes: live.outcomes,
+      condition: { resolved: true, resolution_status: 'disputed' },
+    }
+    const cached = { first: 0.7, second: 0, third: 0.3 }
+    expect(filterLiveMarketPriceOverrides([live, active, disputed], cached)).toEqual(cached)
+    expect(filterLiveMarketPriceOverrides([{ ...live, ...settled }, active, disputed], cached)).toEqual({
+      second: 0,
+      third: 0.3,
+    })
   })
 
   it('does not infer payouts from incomplete or invalid data', () => {

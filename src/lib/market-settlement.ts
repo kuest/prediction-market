@@ -65,3 +65,17 @@ export function getMarketSettlementPayouts(market: SettlementMarket) {
 export function needsLiveMarketPrices(market: SettlementMarket) {
   return getMarketSettlementPayouts(market) === null
 }
+
+export function filterLiveMarketPriceOverrides(
+  markets: Array<SettlementMarket & { condition_id: string }>,
+  overrides: Record<string, number>,
+) {
+  const result: Record<string, number> = {}
+  for (const market of markets) {
+    const price = overrides[market.condition_id]
+    if (price != null && needsLiveMarketPrices(market)) {
+      result[market.condition_id] = price
+    }
+  }
+  return result
+}

@@ -21,7 +21,7 @@ import { useCurrentTimestamp } from '@/hooks/useCurrentTimestamp'
 import { fetchEventsApi } from '@/lib/events-api'
 import { filterHomeEvents, HOME_EVENTS_PAGE_SIZE, isEventResolvedLike } from '@/lib/home-events'
 import { resolveDisplayPrice } from '@/lib/market-chance'
-import { needsLiveMarketPrices } from '@/lib/market-settlement'
+import { filterLiveMarketPriceOverrides, needsLiveMarketPrices } from '@/lib/market-settlement'
 import { cn } from '@/lib/utils'
 import { useUser } from '@/stores/useUser'
 
@@ -296,22 +296,7 @@ function useSportsLivePriceOverrides(visibleEvents: Event[]) {
       }
     })
 
-    const nextOverrides: Record<string, number> = {}
-    visibleEvents.forEach((event) => {
-      const displayMarkets = resolveSportsCardMarkets(event)
-      if (displayMarkets.length === 0) {
-        return
-      }
-
-      displayMarkets.forEach((market) => {
-        const displayPrice = strictPriceByMarket[market.condition_id]
-        if (displayPrice != null) {
-          nextOverrides[market.condition_id] = displayPrice
-        }
-      })
-    })
-
-    return nextOverrides
+    return filterLiveMarketPriceOverrides(visibleEvents.flatMap(resolveSportsCardMarkets), strictPriceByMarket)
   }, [lastTradesByMarket, marketQuotesByMarket, visibleEvents])
 
   const priceOverrideSignature = useMemo(
