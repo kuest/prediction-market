@@ -18,6 +18,7 @@ describe('database query diagnostics', () => {
         code: 'ERR_POSTGRES_SERVER_ERROR',
         sqlstate: '22P02',
         category: 'query',
+        bunVersion: process.versions.bun,
       })
     } finally {
       spy.mockRestore()

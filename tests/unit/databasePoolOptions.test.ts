@@ -10,7 +10,7 @@ describe('database pool options', () => {
       max: 3,
       prepare: false,
       connectionTimeout: 10,
-      idleTimeout: 10,
+      idleTimeout: 20,
     })
     expect(resolveDatabasePoolOptions({}, url)).toEqual({
       prepare: false,

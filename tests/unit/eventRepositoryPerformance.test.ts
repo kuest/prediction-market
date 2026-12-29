@@ -169,7 +169,7 @@ describe('event repository first-load queries', () => {
     expect(roundTrips).toBe(2)
   })
 
-  it('uses a short alias cache lifetime on transient errors, then a long lifetime on recovery', async () => {
+  it('does not assign an alias cache lifetime on transient errors, then caches recovery', async () => {
     const slug = 'btc-updown-15m-1793623500'
     mocks.select
       .mockImplementationOnce(() => {
@@ -183,8 +183,8 @@ describe('event repository first-load queries', () => {
         ),
       )
 
-    expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).data).toBeNull()
-    expect(mocks.cacheLife).toHaveBeenLastCalledWith({ stale: 30, revalidate: 15, expire: 30 })
+    expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).error).toBeTruthy()
+    expect(mocks.cacheLife).not.toHaveBeenCalled()
     expect((await EventRepository.getEventRouteBySlug(slug, 'alias')).data?.status).toBe('resolved')
     expect(mocks.cacheLife).toHaveBeenLastCalledWith('max')
   })

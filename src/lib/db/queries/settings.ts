@@ -9,6 +9,7 @@ import { hasDatabaseEnv } from '@/lib/db/env'
 import { upsertTermsOfServiceTranslationsInTransaction } from '@/lib/db/queries/terms-of-service'
 import { settings } from '@/lib/db/schema/settings/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
+import { toRequiredIsoString } from '@/lib/db/utils/timestamp'
 import { db } from '@/lib/drizzle'
 
 type SettingsMap = Record<string, Record<string, { value: string; updated_at: string }>>
@@ -31,7 +32,7 @@ async function getCachedSettings(): Promise<QueryResult<SettingsMap>> {
     settingsByGroup[setting.group] ??= {}
     settingsByGroup[setting.group][setting.key] = {
       value: setting.value,
-      updated_at: setting.updated_at.toISOString(),
+      updated_at: toRequiredIsoString(setting.updated_at),
     }
   }
 
@@ -74,7 +75,7 @@ export const SettingsRepository = {
       updateTag(cacheTags.settings)
 
       return { data, error: null }
-    })
+    }, 'updateSettings')
   },
 
   async updateSettingsWithTermsOfService(
@@ -114,7 +115,7 @@ export const SettingsRepository = {
       }
 
       return { data, error: null }
-    })
+    }, 'updateSettingsWithTermsOfService')
   },
 
   async updateSettingMaxValue(setting: {
@@ -137,7 +138,7 @@ export const SettingsRepository = {
       updateTag(cacheTags.settings)
 
       return { data: rows[0] ?? null, error: null }
-    })
+    }, 'updateSettingMaxValue')
   },
 
   async upsertSettingsWithUpdatedAt(
@@ -170,7 +171,7 @@ export const SettingsRepository = {
       updateTag(cacheTags.settings)
 
       return { data, error: null }
-    })
+    }, 'upsertSettingsWithUpdatedAt')
   },
 
   async touchSettings(
@@ -208,7 +209,7 @@ export const SettingsRepository = {
       updateTag(cacheTags.settings)
 
       return { data, error: null }
-    })
+    }, 'touchSettings')
   },
 
   async deleteSettings(
@@ -244,6 +245,6 @@ export const SettingsRepository = {
       updateTag(cacheTags.settings)
 
       return { data, error: null }
-    })
+    }, 'deleteSettings')
   },
 }

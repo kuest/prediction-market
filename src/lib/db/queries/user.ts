@@ -65,7 +65,7 @@ export const UserRepository = {
       }
 
       return { data, error: null }
-    })
+    }, 'getProfileByUsernameOrDepositWalletAddress')
   },
 
   async updateUserProfileById(userId: string, input: any) {

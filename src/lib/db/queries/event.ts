@@ -74,6 +74,7 @@ import {
   v_main_tag_subcategories,
 } from '@/lib/db/schema/events/tables'
 import { runQuery } from '@/lib/db/utils/run-query'
+import { toOptionalIsoString, toRequiredIsoString } from '@/lib/db/utils/timestamp'
 import { db } from '@/lib/drizzle'
 import {
   EVENT_NOT_FOUND,
@@ -945,23 +946,6 @@ function buildSportsSectionCondition(sportsSection: string) {
   return sportsMetadataSectionCondition
     ? or(sportsMetadataSectionCondition, genericTagSectionCondition)
     : genericTagSectionCondition
-}
-
-function toOptionalIsoString(value: unknown): string | null {
-  if (!value) {
-    return null
-  }
-
-  if (value instanceof Date) {
-    return value.toISOString()
-  }
-
-  if (typeof value === 'string') {
-    const parsedTimestamp = Date.parse(value)
-    return Number.isFinite(parsedTimestamp) ? new Date(parsedTimestamp).toISOString() : null
-  }
-
-  return null
 }
 
 async function getEnabledLiveChartSeriesSlugs(seriesSlugs?: string[]) {
@@ -2186,14 +2170,14 @@ export const EventRepository = {
   async listEventCandidates(
     props: ListEventsProps,
   ): Promise<QueryResult<HomeVisibleEventCandidate[]> & { updatedAt: number }> {
-    'use cache'
-    cacheTag(cacheTags.events(props.userId || 'guest'))
-    cacheTag(cacheTags.eventsList)
+    const result = await runQuery<{ items: HomeVisibleEventCandidate[]; updatedAt: number }>(async () => {
+      'use cache'
+      cacheTag(cacheTags.events(props.userId || 'guest'))
+      cacheTag(cacheTags.eventsList)
 
-    const result = await runQuery(async () => {
       const { baseWhere, empty, sportsSlugResolver } = await buildEventListQueryContext(props)
       if (empty) {
-        return { data: [], error: null }
+        return { data: { items: [], updatedAt: Date.now() }, error: null }
       }
       const status = props.status ?? 'active'
       let orderBy: SQL<unknown>[]
@@ -2241,7 +2225,7 @@ export const EventRepository = {
           .offset(normalizeEventListOffset(props.offset))
       ).map((row) => row.id)
       if (!orderedIds.length) {
-        return { data: [], error: null }
+        return { data: { items: [], updatedAt: Date.now() }, error: null }
       }
       const rows = await db.query.events.findMany({
         where: {
@@ -2335,13 +2319,18 @@ export const EventRepository = {
           }),
       )
       return {
-        data: orderedIds
-          .map((id) => byId.get(id))
-          .filter((candidate): candidate is HomeVisibleEventCandidate => Boolean(candidate)),
+        data: {
+          items: orderedIds
+            .map((id) => byId.get(id))
+            .filter((candidate): candidate is HomeVisibleEventCandidate => Boolean(candidate)),
+          updatedAt: Date.now(),
+        },
         error: null,
       }
     }, 'listEventCandidates')
-    return { ...result, updatedAt: result.error ? 0 : Date.now() }
+    return result.error !== null
+      ? { data: null, error: result.error, updatedAt: 0 }
+      : { data: result.data.items, error: null, updatedAt: result.data.updatedAt }
   },
 
   async listEvents({
@@ -2366,11 +2355,11 @@ export const EventRepository = {
     sportsSection = '',
     sportsVertical = '',
   }: ListEventsProps): Promise<QueryResult<Event[]> & { updatedAt: number }> {
-    'use cache'
-    cacheTag(cacheTags.events(userId || 'guest'))
-    cacheTag(cacheTags.eventsList)
+    const result = await runQuery<{ items: Event[]; updatedAt: number }>(async () => {
+      'use cache'
+      cacheTag(cacheTags.events(userId || 'guest'))
+      cacheTag(cacheTags.eventsList)
 
-    const result = await runQuery(async () => {
       const safeLimit = normalizeEventListLimit(limit)
       const validOffset = normalizeEventListOffset(offset)
       const sportsSlugResolver = await getSportsSlugResolverFromDb()
@@ -2415,12 +2404,12 @@ export const EventRepository = {
 
       const sportsSportSlugCandidates = resolveSportsSportSlugQueryCandidates(sportsSlugResolver, sportsSportSlug)
       if (normalizedRequestedSportsSportSlug && sportsSportSlugCandidates.length === 0) {
-        return { data: [], error: null }
+        return { data: { items: [], updatedAt: Date.now() }, error: null }
       }
       if (sportsSportSlugCandidates.length > 0) {
         const sportsSlugOrTagCondition = buildSportsSlugMatchCondition(sportsSportSlugCandidates)
         if (!sportsSlugOrTagCondition) {
-          return { data: [], error: null }
+          return { data: { items: [], updatedAt: Date.now() }, error: null }
         }
         whereConditions.push(
           exists(
@@ -2521,7 +2510,7 @@ export const EventRepository = {
           .offset(validOffset)
 
         if (orderedSearchEventIds.length === 0) {
-          return { data: [], error: null }
+          return { data: { items: [], updatedAt: Date.now() }, error: null }
         }
 
         const orderedIds = orderedSearchEventIds.map((event) => event.id)
@@ -2578,7 +2567,7 @@ export const EventRepository = {
           .offset(validOffset)
 
         if (resolvedEventIds.length === 0) {
-          return { data: [], error: null }
+          return { data: { items: [], updatedAt: Date.now() }, error: null }
         }
 
         const orderedIds = resolvedEventIds.map((event) => event.id)
@@ -2629,7 +2618,7 @@ export const EventRepository = {
           .offset(validOffset)
 
         if (trendingEventIds.length === 0) {
-          return { data: [], error: null }
+          return { data: { items: [], updatedAt: Date.now() }, error: null }
         }
 
         const orderedIds = trendingEventIds.map((event) => event.id)
@@ -2695,7 +2684,7 @@ export const EventRepository = {
           .offset(validOffset)
 
         if (sortedEventIds.length === 0) {
-          return { data: [], error: null }
+          return { data: { items: [], updatedAt: Date.now() }, error: null }
         }
 
         const orderedIds = sortedEventIds.map((event) => event.id)
@@ -2744,9 +2733,11 @@ export const EventRepository = {
         userId,
       })
 
-      return { data: eventsWithMarkets, error: null }
+      return { data: { items: eventsWithMarkets, updatedAt: Date.now() }, error: null }
     }, 'listEvents')
-    return { ...result, updatedAt: result.error ? 0 : Date.now() }
+    return result.error !== null
+      ? { data: null, error: result.error, updatedAt: 0 }
+      : { data: result.data.items, error: null, updatedAt: result.data.updatedAt }
   },
 
   async listSportsFeedEvents({
@@ -2756,12 +2747,12 @@ export const EventRepository = {
     mode,
     sportsVertical,
   }: ListSportsFeedEventsProps): Promise<QueryResult<Event[]>> {
-    'use cache'
-    cacheTag(cacheTags.events('guest'))
-    cacheTag(cacheTags.eventsList)
-    cacheTag(`sports-feed-events-v${cacheVersion}`)
+    return runQuery(async () => {
+      'use cache'
+      cacheTag(cacheTags.events('guest'))
+      cacheTag(cacheTags.eventsList)
+      cacheTag(`sports-feed-events-v${cacheVersion}`)
 
-    return await runQuery(async () => {
       const { baseWhere, empty, sportsSlugResolver } = await buildEventListQueryContext({
         tag: '',
         sportsVertical,
@@ -2823,7 +2814,7 @@ export const EventRepository = {
       })
 
       return { data: eventsWithMarkets, error: null }
-    })
+    }, 'listSportsFeedEvents')
   },
 
   async listEventMarketSlugs({
@@ -2836,10 +2827,10 @@ export const EventRepository = {
     status = 'active',
     sportsVertical = '',
   }: ListEventMarketSlugsProps): Promise<QueryResult<string[]>> {
-    'use cache'
-    cacheTag(cacheTags.eventsList)
+    return runQuery(async () => {
+      'use cache'
+      cacheTag(cacheTags.eventsList)
 
-    return await runQuery(async () => {
       const { baseWhere, empty } = await buildEventListQueryContext({
         tag,
         mainTag: resolveEventMarketSlugsMainTag(tag, mainTag),
@@ -2914,7 +2905,7 @@ export const EventRepository = {
       }
 
       return { data: slugs.slice(0, safeLimit), error: null }
-    })
+    }, 'listEventMarketSlugs')
   },
 
   async listAdminEvents({
@@ -4143,7 +4134,7 @@ export const EventRepository = {
         data: result.length > 0,
         error: null,
       }
-    })
+    }, 'existsBySlug')
   },
 
   async getLocalizedEventTitleById(
@@ -4152,18 +4143,15 @@ export const EventRepository = {
     locale: SupportedLocale,
     isFinalEvent: boolean,
   ): Promise<QueryResult<string | null>> {
-    'use cache'
-    cacheTag(cacheTags.event(eventSlug), cacheTags.eventTranslation(eventId, locale))
-    const result = await runQuery(async () => {
+    return runQuery(async () => {
+      'use cache'
+      cacheTag(cacheTags.event(eventSlug), cacheTags.eventTranslation(eventId, locale))
       const titles = await getLocalizedEventTitlesById([eventId], locale)
+      if (isFinalEvent) {
+        cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+      }
       return { data: titles.get(eventId) ?? null, error: null }
     }, 'getLocalizedEventTitleById')
-    if (result.error) {
-      cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    } else if (isFinalEvent) {
-      cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
-    }
-    return result
   },
 
   async getEventRouteBySlug(
@@ -4186,10 +4174,10 @@ export const EventRepository = {
       tags: Array<{ slug: string }>
     }>
   > {
-    'use cache'
-    cacheTag(cacheTags.event(slug))
+    return runQuery(async () => {
+      'use cache'
+      cacheTag(cacheTags.event(slug))
 
-    const result = await runQuery(async () => {
       interface EventRouteRow {
         id: string
         title: string
@@ -4256,6 +4244,7 @@ export const EventRepository = {
 
       const eventRow = result[0]
       if (!eventRow) {
+        cacheLife(cachePolicy === 'alias' ? { stale: 30, revalidate: 15, expire: 30 } : PUBLIC_EVENT_PAGE_CACHE_LIFE)
         return { data: null, error: EVENT_NOT_FOUND }
       }
 
@@ -4270,46 +4259,43 @@ export const EventRepository = {
         Boolean(normalizedSportsTags?.length)
       const sportsSlugResolver = hasSportsSlugInputs ? await getSportsSlugResolverFromDb() : null
 
-      return {
-        data: {
-          id: eventRow.id,
-          title: eventRow.title,
-          slug: eventRow.slug,
-          series_slug: eventRow.series_slug,
-          status: eventRow.status,
-          total_markets_count: eventRow.total_markets_count,
-          ...(marketSlug && { market_exists: Boolean(eventRow.market_event_slug) }),
-          sports_sport_slug: sportsSlugResolver
-            ? resolveCanonicalSportsSportSlug(sportsSlugResolver, {
-                sportsSportSlug: eventRow.sports_sport_slug,
-                sportsSeriesSlug: eventRow.sports_series_slug,
-                sportsTags: normalizedSportsTags,
-              })
-            : null,
-          sports_league_slug: eventRow.sports_league_slug ?? null,
-          sports_event_slug: eventRow.sports_event_slug ?? null,
-          sports_section: resolveSportsSection({ tags: tagRows }),
-          tags: tagRows.map((tagRow) => ({
-            slug: tagRow.slug,
-          })),
-        },
-        error: null,
+      const data = {
+        id: eventRow.id,
+        title: eventRow.title,
+        slug: eventRow.slug,
+        series_slug: eventRow.series_slug,
+        status: eventRow.status,
+        total_markets_count: eventRow.total_markets_count,
+        ...(marketSlug && { market_exists: Boolean(eventRow.market_event_slug) }),
+        sports_sport_slug: sportsSlugResolver
+          ? resolveCanonicalSportsSportSlug(sportsSlugResolver, {
+              sportsSportSlug: eventRow.sports_sport_slug,
+              sportsSeriesSlug: eventRow.sports_series_slug,
+              sportsTags: normalizedSportsTags,
+            })
+          : null,
+        sports_league_slug: eventRow.sports_league_slug ?? null,
+        sports_event_slug: eventRow.sports_event_slug ?? null,
+        sports_section: resolveSportsSection({ tags: tagRows }),
+        tags: tagRows.map((tagRow) => ({
+          slug: tagRow.slug,
+        })),
       }
+
+      if (cachePolicy === 'alias') {
+        if (isRedundantSettledUpDownMarket(data, slug)) {
+          cacheLife('max')
+        } else {
+          cacheLife({ stale: 30, revalidate: 15, expire: 30 })
+        }
+      } else if (data.market_exists === false) {
+        cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
+      } else if (isFinalEventPageStatus(data.status)) {
+        cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
+      }
+
+      return { data, error: null }
     }, 'getEventRouteBySlug')
-
-    if (cachePolicy === 'alias') {
-      if (result.data && isRedundantSettledUpDownMarket(result.data, slug)) {
-        cacheLife('max')
-      } else {
-        cacheLife({ stale: 30, revalidate: 15, expire: 30 })
-      }
-    } else if (!result.data || result.data.market_exists === false) {
-      cacheLife(PUBLIC_EVENT_PAGE_CACHE_LIFE)
-    } else if (isFinalEventPageStatus(result.data.status)) {
-      cacheLife(RESOLVED_EVENT_PAGE_CACHE_LIFE)
-    }
-
-    return result
   },
 
   async getEventConditionChangeLogBySlug(slug: string): Promise<QueryResult<ConditionChangeLogEntry[]>> {
@@ -4349,7 +4335,7 @@ export const EventRepository = {
       }))
 
       return { data, error: null }
-    })
+    }, 'getEventConditionChangeLogBySlug')
   },
 
   async getEventMarketMetadata(
@@ -4795,14 +4781,14 @@ export const EventRepository = {
   },
 
   async getRelatedEventsBySlug(slug: string, options: RelatedEventOptions): Promise<QueryResult<RelatedEvent[]>> {
-    'use cache'
-    cacheLife(
-      options.cadenceSlug ? { stale: 5, revalidate: 5, expire: 15 } : { stale: 30, revalidate: 30, expire: 120 },
-    )
-    cacheTag(cacheTags.event(slug))
-    cacheTag(cacheTags.eventsList)
-
     return runQuery(async () => {
+      'use cache'
+      cacheLife(
+        options.cadenceSlug ? { stale: 5, revalidate: 5, expire: 15 } : { stale: 30, revalidate: 30, expire: 120 },
+      )
+      cacheTag(cacheTags.event(slug))
+      cacheTag(cacheTags.eventsList)
+
       const cadenceRoute = resolveCryptoCadenceRoute(options.cadenceSlug)
       const tagSlug = options.tagSlug?.toLowerCase()
       const locale = options.locale ?? DEFAULT_LOCALE
@@ -4826,7 +4812,7 @@ export const EventRepository = {
 
       const currentCryptoEvent = {
         title: currentEvent.title,
-        end_date: currentEvent.end_date?.toISOString() ?? null,
+        end_date: toOptionalIsoString(currentEvent.end_date),
         series_recurrence: currentEvent.series_recurrence,
         series_slug: currentEvent.series_slug,
         tags: currentEvent.eventTags.map((eventTag) => ({
@@ -4952,10 +4938,10 @@ export const EventRepository = {
       const normalizedRelatedCandidates = relatedCandidates.map((candidate) => ({
         ...candidate,
         status: candidate.status as Event['status'],
-        start_date: candidate.start_date?.toISOString() ?? null,
-        end_date: candidate.end_date?.toISOString() ?? null,
-        created_at: candidate.created_at.toISOString(),
-        updated_at: candidate.updated_at.toISOString(),
+        start_date: toOptionalIsoString(candidate.start_date),
+        end_date: toOptionalIsoString(candidate.end_date),
+        created_at: toRequiredIsoString(candidate.created_at),
+        updated_at: toRequiredIsoString(candidate.updated_at),
       }))
       const selectedCandidates = cadenceRoute
         ? selectCryptoRelatedEventCandidates(currentCryptoEvent, normalizedRelatedCandidates, {
@@ -5051,6 +5037,6 @@ export const EventRepository = {
       })
 
       return { data: transformedResults, error: null }
-    })
+    }, 'getRelatedEventsBySlug')
   },
 }

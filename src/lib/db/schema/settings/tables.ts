@@ -5,8 +5,8 @@ export const settings = pgTable('settings', {
   group: text().notNull(),
   key: text().notNull(),
   value: text().notNull(),
-  created_at: timestamp().defaultNow().notNull(),
-  updated_at: timestamp().defaultNow().notNull(),
+  created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
 })
 
 export const allowed_market_creators = pgTable(

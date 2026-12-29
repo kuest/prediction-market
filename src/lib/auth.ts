@@ -134,6 +134,19 @@ export const auth = betterAuth({
   appName: DEFAULT_THEME_SITE_NAME,
   secret: resolveBetterAuthSecret(),
   baseURL: SITE_URL,
+  logger: {
+    log(level, message, ...args) {
+      if (message === 'Cookie cache payload failed schema validation') {
+        const issues = (args[0] as { issues?: Array<{ code: string; path: Array<string | number> }> })?.issues ?? []
+        console.warn(
+          '[Better Auth]: Cookie cache payload failed schema validation',
+          JSON.stringify(issues.map(({ code, path }) => ({ code, path }))),
+        )
+        return
+      }
+      console[level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'log'](`[Better Auth]: ${message}`, ...args)
+    },
+  },
   disabledPaths: ['/update-user'],
   advanced: {
     database: {
