@@ -36,6 +36,41 @@ it('enqueues every unique target in batches of at most 100', async () => {
   expect(batches.flat()).toEqual(ids)
 })
 
+it('continues later batches when the first fetch rejects', async () => {
+  const ids = Array.from({ length: 245 }, (_, index) => String(index).padStart(26, '0'))
+  globalThis.fetch = mock(async (url: URL | RequestInfo) => {
+    requested.push(new URL(String(url)))
+    if (requested.length === 1) {
+      throw new Error('network failure')
+    }
+    return new Response(null, { status: 200 })
+  }) as typeof fetch
+  await triggerTranslationEnqueue(ids)
+  expect(requested.map((url) => url.searchParams.get('event_ids')!.split(','))).toEqual([
+    ids.slice(0, 100),
+    ids.slice(100, 200),
+    ids.slice(200),
+  ])
+})
+
+it('does not continue when a failed request exhausts the shared deadline', async () => {
+  const ids = Array.from({ length: 245 }, (_, index) => String(index).padStart(26, '0'))
+  const realNow = Date.now
+  let now = 1000
+  Date.now = () => now
+  try {
+    globalThis.fetch = mock(async (url: URL | RequestInfo) => {
+      requested.push(new URL(String(url)))
+      now = 2000
+      throw new Error('timeout')
+    }) as typeof fetch
+    await triggerTranslationEnqueue(ids, 2000)
+    expect(requested).toHaveLength(1)
+  } finally {
+    Date.now = realNow
+  }
+})
+
 it('does not request enqueue after the sync deadline', async () => {
   await triggerTranslationEnqueue(['0'.repeat(26)], Date.now() - 1)
   expect(requested).toHaveLength(0)

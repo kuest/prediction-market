@@ -39,13 +39,17 @@ export async function triggerTranslationEnqueue(
       if (ids.length > 0) {
         url.searchParams.set('event_ids', ids.slice(offset, offset + 100).join(','))
       }
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${cronSecret}` },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (!response.ok) {
-        console.error(`Translation enqueue trigger failed (${response.status}).`)
+      try {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${cronSecret}` },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        if (!response.ok) {
+          console.error(`Translation enqueue trigger failed (${response.status}).`)
+        }
+      } catch (error) {
+        console.error('Translation enqueue trigger failed:', error)
       }
     }
   } catch (error) {
