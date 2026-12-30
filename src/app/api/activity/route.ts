@@ -7,14 +7,17 @@ import { DEFAULT_ERROR_MESSAGE } from '@/lib/constants'
 import { getDataApiUrl } from '@/lib/data-api/client'
 import { type DataApiActivity, mapDataApiActivityToActivityOrder } from '@/lib/data-api/user'
 import { db } from '@/lib/drizzle'
+import { getPublicAssetUrl } from '@/lib/storage'
 
 interface ActivityMarketMetadata {
   creator: string | null
   categoryTags: string[]
+  iconUrl: string
 }
 
 interface ActivityEventRow {
   id: string
+  icon_url: string | null
   eventTags: Array<{ tag: { slug: string } | null }>
 }
 
@@ -48,6 +51,7 @@ async function loadActivityMarketMetadata(conditionIds: string[]) {
     columns: {
       condition_id: true,
       event_id: true,
+      icon_url: true,
     },
     with: {
       condition: {
@@ -66,6 +70,7 @@ async function loadActivityMarketMetadata(conditionIds: string[]) {
           where: { RAW: (table) => inArray(table.id, eventIds) },
           columns: {
             id: true,
+            icon_url: true,
           },
           with: {
             eventTags: {
@@ -86,12 +91,15 @@ async function loadActivityMarketMetadata(conditionIds: string[]) {
     ]),
   )
 
+  const eventIconsById = new Map(eventRows.map((event) => [event.id, event.icon_url]))
+
   return new Map(
     rows.map((row) => [
       row.condition_id.toLowerCase(),
       {
         creator: row.condition?.creator ?? null,
         categoryTags: eventTagsById.get(row.event_id) ?? [],
+        iconUrl: getPublicAssetUrl(row.icon_url) || getPublicAssetUrl(eventIconsById.get(row.event_id) ?? null),
       },
     ]),
   )
@@ -149,7 +157,7 @@ export async function GET(request: Request) {
         continue
       }
 
-      const order = mapDataApiActivityToActivityOrder(activity)
+      const order = mapDataApiActivityToActivityOrder({ ...activity, icon: metadata.iconUrl || activity.icon })
       items.push({
         id: order.id,
         categoryTags: metadata.categoryTags,

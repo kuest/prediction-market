@@ -53,6 +53,13 @@ describe('mapDataApiActivityToActivityOrder', () => {
     })
   })
 
+  it('retains the upstream activity icon without requiring local metadata', () => {
+    const icon = 'https://assets.kuest.com/' + 'A'.repeat(43)
+    const activity = mapDataApiActivityToActivityOrder({ conditionId: 'historical-market', icon })
+
+    expect(activity.market.icon_url).toBe(icon)
+  })
+
   it('preserves trade quantities and notional amounts', () => {
     const activity = mapDataApiActivityToActivityOrder({ type: 'TRADE', size: 2101.45, usdcSize: 840.58, price: 0.4 })
 

@@ -14,10 +14,11 @@ import {
   resolvePositionsSortParams,
 } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
+import { resolveMarketAssetUrl } from '@/lib/image/asset-reference'
 
 const UNRESOLVED_STATUS_TTL_MS = 60_000
 const POSITIONS_PAGE_SIZE = 500
-const conditionResolutionCache = new Map<string, { isResolved: boolean; checkedAt: number }>()
+const conditionResolutionCache = new Map<string, { isResolved: boolean; checkedAt: number; iconUrl?: string }>()
 
 function normalizeConditionId(value: string | undefined) {
   const trimmed = value?.trim().toLowerCase()
@@ -66,7 +67,7 @@ async function populateConditionResolutionCache(conditionIds: string[], signal?:
 
   const payload = await response.json().catch(() => null)
   const rows = Array.isArray(payload?.data)
-    ? (payload.data as Array<{ condition_id?: string; is_resolved?: boolean }>)
+    ? (payload.data as Array<{ condition_id?: string; is_resolved?: boolean; icon_url?: string }>)
     : []
   rows.forEach((item) => {
     const conditionId = normalizeConditionId(item?.condition_id)
@@ -76,6 +77,7 @@ async function populateConditionResolutionCache(conditionIds: string[], signal?:
     conditionResolutionCache.set(conditionId, {
       isResolved: Boolean(item?.is_resolved),
       checkedAt: Date.now(),
+      iconUrl: resolveMarketAssetUrl(item.icon_url) ?? undefined,
     })
   })
 }
@@ -172,7 +174,11 @@ async function fetchUserPositions({
         mapped.map((position) => position.conditionId ?? ''),
         signal,
       ).catch(() => {})
-      return mapped.filter(shouldIncludeInActivePositions)
+      return mapped.filter(shouldIncludeInActivePositions).map((position) => {
+        const conditionId = normalizeConditionId(position.conditionId)
+        const localIcon = conditionId ? conditionResolutionCache.get(conditionId)?.iconUrl : undefined
+        return localIcon ? { ...position, icon: localIcon } : position
+      })
     }
     return mapped
   }

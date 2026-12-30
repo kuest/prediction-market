@@ -99,6 +99,39 @@ describe('market notification status route', () => {
     expect(mocks.findMany).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['https://cdn.example.com/market.png', 'https://cdn.example.com/event.png', 'https://cdn.example.com/market.png'],
+    [null, 'https://cdn.example.com/event.png', 'https://cdn.example.com/event.png'],
+  ])('returns local artwork from the existing status lookup (%s / %s)', async (marketIcon, eventIcon, expected) => {
+    mocks.findMany.mockResolvedValueOnce([
+      {
+        slug: 'event',
+        icon_url: eventIcon,
+        is_hidden: false,
+        status: 'active',
+        sports: null,
+        eventTags: [],
+        markets: [
+          {
+            condition_id: CONDITION_A,
+            slug: 'market',
+            icon_url: marketIcon,
+            metadata: null,
+            is_active: true,
+            is_resolved: false,
+            condition: { creator: CREATOR, resolved: false },
+          },
+        ],
+      },
+    ])
+
+    const response = await POST(createRequest([CONDITION_A, CONDITION_B]))
+    const { data } = await response.json()
+    expect(data[0].icon_url).toBe(expected)
+    expect(data[1]).not.toHaveProperty('icon_url')
+    expect(mocks.findMany).toHaveBeenCalledTimes(1)
+  })
+
   it('applies visibility, creator and market activity gates without omitting the row', async () => {
     mocks.findMany.mockResolvedValueOnce([
       {
