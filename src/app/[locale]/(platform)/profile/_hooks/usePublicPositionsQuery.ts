@@ -14,22 +14,30 @@ import {
   resolvePositionsSortParams,
 } from '@/app/[locale]/(platform)/profile/_utils/PublicPositionsUtils'
 import { usePublicRuntimeConfig } from '@/hooks/usePublicRuntimeConfig'
+import { resolveMarketAssetUrl } from '@/lib/image/asset-reference'
 
 const UNRESOLVED_STATUS_TTL_MS = 60_000
+const CLOSED_ARTWORK_TTL_MS = 5 * 60_000
 const POSITIONS_PAGE_SIZE = 500
-const conditionResolutionCache = new Map<string, { isResolved: boolean; checkedAt: number }>()
+const MARKET_STATUS_BATCH_SIZE = 200
+const conditionResolutionCache = new Map<string, { isResolved: boolean; checkedAt: number; iconUrl?: string }>()
 
 function normalizeConditionId(value: string | undefined) {
   const trimmed = value?.trim().toLowerCase()
   return trimmed && trimmed.length > 0 ? trimmed : null
 }
 
-async function populateConditionResolutionCache(conditionIds: string[], signal?: AbortSignal) {
+async function populateConditionResolutionCache(
+  conditionIds: string[],
+  status: MarketStatusFilter,
+  signal?: AbortSignal,
+) {
   const now = Date.now()
+  const ttl = status === 'closed' ? CLOSED_ARTWORK_TTL_MS : UNRESOLVED_STATUS_TTL_MS
   const pendingConditionIds = Array.from(
     new Set(
       conditionIds.map(normalizeConditionId).filter((value): value is string => {
-        if (!value) {
+        if (!value || !/^0x[0-9a-f]{64}$/.test(value)) {
           return false
         }
 
@@ -38,25 +46,25 @@ async function populateConditionResolutionCache(conditionIds: string[], signal?:
           return true
         }
 
-        if (cached.isResolved) {
-          return false
-        }
-
-        return now - cached.checkedAt >= UNRESOLVED_STATUS_TTL_MS
+        return now - cached.checkedAt >= ttl
       }),
     ),
   )
 
-  if (pendingConditionIds.length === 0) {
-    return
+  const requests: Promise<void>[] = []
+  for (let index = 0; index < pendingConditionIds.length; index += MARKET_STATUS_BATCH_SIZE) {
+    requests.push(fetchConditionStatus(pendingConditionIds.slice(index, index + MARKET_STATUS_BATCH_SIZE), signal))
   }
+  await Promise.allSettled(requests)
+}
 
+async function fetchConditionStatus(conditionIds: string[], signal?: AbortSignal) {
   const response = await fetch('/api/markets/status', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ conditionIds: pendingConditionIds }),
+    body: JSON.stringify({ conditionIds }),
     signal,
   })
 
@@ -66,7 +74,7 @@ async function populateConditionResolutionCache(conditionIds: string[], signal?:
 
   const payload = await response.json().catch(() => null)
   const rows = Array.isArray(payload?.data)
-    ? (payload.data as Array<{ condition_id?: string; is_resolved?: boolean }>)
+    ? (payload.data as Array<{ condition_id?: string; is_resolved?: boolean; icon_url?: string }>)
     : []
   rows.forEach((item) => {
     const conditionId = normalizeConditionId(item?.condition_id)
@@ -76,6 +84,7 @@ async function populateConditionResolutionCache(conditionIds: string[], signal?:
     conditionResolutionCache.set(conditionId, {
       isResolved: Boolean(item?.is_resolved),
       checkedAt: Date.now(),
+      iconUrl: resolveMarketAssetUrl(item.icon_url) ?? undefined,
     })
   })
 }
@@ -167,14 +176,17 @@ async function fetchUserPositions({
     }
 
     const mapped = result.map((item) => mapDataApiPosition(item, status))
-    if (status === 'active') {
-      await populateConditionResolutionCache(
-        mapped.map((position) => position.conditionId ?? ''),
-        signal,
-      ).catch(() => {})
-      return mapped.filter(shouldIncludeInActivePositions)
-    }
-    return mapped
+    await populateConditionResolutionCache(
+      mapped.map((position) => position.conditionId ?? ''),
+      status,
+      signal,
+    )
+    const positions = status === 'active' ? mapped.filter(shouldIncludeInActivePositions) : mapped
+    return positions.map((position) => {
+      const conditionId = normalizeConditionId(position.conditionId)
+      const localIcon = conditionId ? conditionResolutionCache.get(conditionId)?.iconUrl : undefined
+      return localIcon ? { ...position, icon: localIcon } : position
+    })
   }
 
   try {

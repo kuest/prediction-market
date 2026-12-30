@@ -99,10 +99,87 @@ describe('market notification status route', () => {
     expect(mocks.findMany).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['https://cdn.example.com/market.png', 'https://cdn.example.com/event.png', 'https://cdn.example.com/market.png'],
+    [null, 'https://cdn.example.com/event.png', 'https://cdn.example.com/event.png'],
+  ])('returns local artwork from the existing status lookup (%s / %s)', async (marketIcon, eventIcon, expected) => {
+    mocks.findMany.mockResolvedValueOnce([
+      {
+        slug: 'event',
+        icon_url: eventIcon,
+        is_hidden: false,
+        status: 'active',
+        sports: null,
+        eventTags: [],
+        markets: [
+          {
+            condition_id: CONDITION_A,
+            slug: 'market',
+            icon_url: marketIcon,
+            metadata: null,
+            is_active: true,
+            is_resolved: false,
+            condition: { creator: CREATOR, resolved: false },
+          },
+        ],
+      },
+    ])
+
+    const response = await POST(createRequest([CONDITION_A, CONDITION_B]))
+    const { data } = await response.json()
+    expect(data[0].icon_url).toBe(expected)
+    expect(data[1]).not.toHaveProperty('icon_url')
+    expect(mocks.findMany).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { isActive: false, isResolved: true, status: 'resolved' },
+    { isActive: true, isResolved: false, status: 'active' },
+  ])(
+    'returns public artwork even when notifications are ineligible ($status)',
+    async ({ isActive, isResolved, status }) => {
+      const icon = 'https://cdn.example.com/market.png'
+      mocks.findMany.mockResolvedValueOnce([
+        {
+          slug: 'event',
+          is_hidden: false,
+          status,
+          sports: null,
+          eventTags: [],
+          markets: [
+            {
+              condition_id: CONDITION_A,
+              slug: 'market',
+              icon_url: icon,
+              metadata: JSON.stringify({ acceptingOrders: false }),
+              is_active: isActive,
+              is_resolved: isResolved,
+              condition: { creator: CREATOR, resolved: isResolved },
+            },
+          ],
+        },
+      ])
+
+      const response = await POST(createRequest([CONDITION_A]))
+      await expect(response.json()).resolves.toEqual({
+        data: [
+          {
+            condition_id: CONDITION_A,
+            is_resolved: isResolved,
+            notification_eligible: false,
+            direct_path: null,
+            icon_url: icon,
+          },
+        ],
+      })
+    },
+  )
+
   it('applies visibility, creator and market activity gates without omitting the row', async () => {
     mocks.findMany.mockResolvedValueOnce([
       {
         slug: 'hidden-event',
+        icon_url: 'https://cdn.example.com/hidden.png',
         is_hidden: true,
         status: 'active',
         sports: null,

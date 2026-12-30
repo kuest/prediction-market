@@ -138,6 +138,37 @@ describe('global activity route', () => {
     })
   })
 
+  it.each([
+    ['https://cdn.example.com/market.png', 'https://cdn.example.com/event.png', 'https://cdn.example.com/market.png'],
+    [null, 'https://cdn.example.com/event.png', 'https://cdn.example.com/event.png'],
+    [null, null, 'https://cdn.example.com/upstream.png'],
+  ])(
+    'prefers local market/event artwork before the Data API icon (%s / %s)',
+    async (marketIcon, eventIcon, expected) => {
+      mocks.findMarkets.mockResolvedValueOnce([
+        {
+          condition_id: CONDITION_ALLOWED,
+          event_id: 'event-allowed',
+          icon_url: marketIcon,
+          condition: { creator: CREATOR_ALLOWED },
+        },
+      ])
+      mocks.findEvents.mockResolvedValueOnce([{ id: 'event-allowed', icon_url: eventIcon, eventTags: [] }])
+      const fetchMock = mock().mockResolvedValue(
+        Response.json([{ id: 'fill', conditionId: CONDITION_ALLOWED, icon: 'https://cdn.example.com/upstream.png' }]),
+      )
+      stubGlobal('fetch', fetchMock)
+
+      const response = await GET(new Request('https://example.com/api/activity'))
+
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ order: { market: { icon_url: expected } } }],
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it('returns an error when the Data API response is not an array', async () => {
     stubGlobal('fetch', mock().mockResolvedValue(Response.json({ error: 'invalid' })))
 

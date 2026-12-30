@@ -42,6 +42,13 @@ describe('publicPositionsUtils', () => {
     ).toBe(false)
   })
 
+  it.each(['active', 'closed'] as const)('retains the Data API icon on %s positions', (status) => {
+    const icon = 'https://assets.kuest.com/' + 'A'.repeat(43)
+    const position = mapDataApiPosition({ conditionId: 'historical-market', icon }, status)
+
+    expect(position.icon).toBe(icon)
+  })
+
   it('maps closed-position trading totals and derives amount won and missing P&L percentage', () => {
     const position = mapDataApiPosition(
       {
