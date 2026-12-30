@@ -110,19 +110,24 @@ function resolveMarketDirectPath(row: MarketStatusRow) {
   )
 }
 
-export function isMarketNotificationEligible(row: MarketStatusRow, allowedCreators: ReadonlySet<string>) {
-  const metadata = parseMarketMetadata(row.metadata)
+function isPublicMarket(row: MarketStatusRow, allowedCreators: ReadonlySet<string>) {
   const creator = row.condition?.creator?.trim().toLowerCase() ?? ''
   const event = row.event
-  const hasHiddenTag = event?.eventTags.some((eventTag) => Boolean(eventTag.tag?.hide_events)) ?? true
-
   return Boolean(
     creator &&
     allowedCreators.has(creator) &&
     event &&
     !event.is_hidden &&
-    event.status.trim().toLowerCase() === 'active' &&
-    !hasHiddenTag &&
+    !event.eventTags.some((eventTag) => Boolean(eventTag.tag?.hide_events)),
+  )
+}
+
+export function isMarketNotificationEligible(row: MarketStatusRow, allowedCreators: ReadonlySet<string>) {
+  const metadata = parseMarketMetadata(row.metadata)
+
+  return Boolean(
+    isPublicMarket(row, allowedCreators) &&
+    row.event?.status.trim().toLowerCase() === 'active' &&
     row.is_active &&
     !row.is_resolved &&
     !row.condition?.resolved &&
@@ -240,7 +245,7 @@ export async function POST(request: Request) {
       }
 
       const notificationEligible = isMarketNotificationEligible(row, allowedCreators)
-      const iconUrl = notificationEligible
+      const iconUrl = isPublicMarket(row, allowedCreators)
         ? getPublicAssetUrl(row.icon_url) || getPublicAssetUrl(row.event?.icon_url ?? null)
         : ''
       return {
