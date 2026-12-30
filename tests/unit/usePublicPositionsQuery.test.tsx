@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test'
 
 import type { MarketStatusFilter } from '@/app/[locale]/(platform)/profile/_types/PublicPositionsTypes'
 
@@ -87,6 +87,46 @@ describe('public positions artwork', () => {
     expect(batches.map((batch) => batch.length)).toEqual([200, 200, 100])
     expect(fetchMock).toHaveBeenCalledTimes(4)
     unmount()
+  })
+
+  it('refreshes resolved artwork when the closed cache TTL expires', async () => {
+    const id = conditionId(3000)
+    const updatedIcon = 'https://cdn.example.com/updated.png'
+    let icon = localIcon
+    let offset = 0
+    const realNow = Date.now
+    const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    const fetchMock = mock((url: string) => {
+      if (url.startsWith(dataUrl + '/closed-positions?')) {
+        return Promise.resolve(Response.json([{ conditionId: id, icon: upstreamIcon }]))
+      }
+      expect(url).toBe('/api/markets/status')
+      return Promise.resolve(Response.json({ data: [{ condition_id: id, is_resolved: true, icon_url: icon }] }))
+    })
+    stubGlobal('fetch', fetchMock)
+    const { result, unmount } = renderPositions('closed')
+    try {
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(result.current.data?.pages[0]?.[0].icon).toBe(localIcon)
+
+      icon = updatedIcon
+      offset = 60_000
+      await act(async () => {
+        await result.current.refetch()
+      })
+      expect(result.current.data?.pages[0]?.[0].icon).toBe(localIcon)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+
+      offset = 5 * 60_000 + 1000
+      await act(async () => {
+        await result.current.refetch()
+      })
+      await waitFor(() => expect(result.current.data?.pages[0]?.[0].icon).toBe(updatedIcon))
+      expect(fetchMock).toHaveBeenCalledTimes(5)
+    } finally {
+      unmount()
+      clock.mockRestore()
+    }
   })
 
   it('keeps the active-resolution filter, using local and upstream artwork independently', async () => {

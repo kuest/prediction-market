@@ -46,10 +46,6 @@ async function populateConditionResolutionCache(
           return true
         }
 
-        if (cached.isResolved && cached.iconUrl) {
-          return false
-        }
-
         return now - cached.checkedAt >= ttl
       }),
     ),
